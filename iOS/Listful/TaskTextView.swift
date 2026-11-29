@@ -1,3 +1,4 @@
+import ListfulCore
 import SwiftUI
 import UIKit
 
@@ -28,14 +29,16 @@ struct TaskTextView: UIViewRepresentable {
         view.adjustsFontForContentSizeCategory = true
         view.delegate = context.coordinator
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.openLink(_:)))
+        tap.delegate = context.coordinator
+        view.addGestureRecognizer(tap)
         return view
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
         if view.text != text && view.markedTextRange == nil { view.text = text }
-        view.font = font
-        view.textColor = isDimmed ? .secondaryLabel : .label
+        if view.markedTextRange == nil { style(view) }
         if wantsFocus && !view.isFirstResponder {
             // The view may not be in the window yet on the pass that made it.
             DispatchQueue.main.async { [document, id] in
@@ -46,13 +49,27 @@ struct TaskTextView: UIViewRepresentable {
         }
     }
 
+    /// The font and colour, with web links coloured and underlined: a tap on
+    /// one opens it, unless the row is being edited (`Coordinator.openLink`).
+    func style(_ view: UITextView) {
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: isDimmed ? UIColor.secondaryLabel : UIColor.label]
+        let storage = view.textStorage
+        storage.beginEditing()
+        storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
+        for link in Links.find(in: storage.string) {
+            storage.addAttributes([.foregroundColor: UIColor.link, .underlineStyle: NSUnderlineStyle.single.rawValue], range: link.range)
+        }
+        storage.endEditing()
+        view.typingAttributes = attributes
+    }
+
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
         let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 320
         let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         return CGSize(width: width, height: max(height, font.lineHeight))
     }
 
-    @MainActor final class Coordinator: NSObject, UITextViewDelegate {
+    @MainActor final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var parent: TaskTextView
 
         init(_ parent: TaskTextView) { self.parent = parent }
@@ -67,6 +84,40 @@ struct TaskTextView: UIViewRepresentable {
 
         func textViewDidChange(_ textView: UITextView) {
             parent.document.setTitle(textView.text, for: parent.id)
+            if textView.markedTextRange == nil { parent.style(textView) }
+        }
+
+        /// The web link under a tap on a row that isn't being edited.
+        private func link(for tap: UIGestureRecognizer) -> URL? {
+            guard let view = tap.view as? UITextView, !view.isFirstResponder else { return nil }
+            let point = tap.location(in: view)
+            guard let position = view.closestPosition(to: point) else { return nil }
+            let index = view.offset(from: view.beginningOfDocument, to: position)
+            for link in Links.find(in: view.text) where link.range.location <= index && index <= NSMaxRange(link.range) {
+                guard let start = view.position(from: view.beginningOfDocument, offset: link.range.location),
+                      let end = view.position(from: start, offset: link.range.length),
+                      let range = view.textRange(from: start, to: end)
+                else { continue }
+                if view.selectionRects(for: range).contains(where: { $0.rect.insetBy(dx: -4, dy: -4).contains(point) }) {
+                    return link.url
+                }
+            }
+            return nil
+        }
+
+        @objc func openLink(_ tap: UITapGestureRecognizer) {
+            if let url = link(for: tap) { UIApplication.shared.open(url) }
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            link(for: gestureRecognizer) != nil
+        }
+
+        // The text view's own taps (which start editing) wait to see if this was a link.
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
+        ) -> Bool {
+            other.view === gestureRecognizer.view && other is UITapGestureRecognizer
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {

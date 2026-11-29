@@ -1,4 +1,5 @@
 import AppKit
+import ListfulCore
 import SwiftUI
 
 /// Outliner keystrokes intercepted from a row's text field.
@@ -118,9 +119,25 @@ struct TaskTextField: NSViewRepresentable {
 
         if let editor, let storage = editor.textStorage {
             storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
+            Self.styleLinks(in: storage)
             editor.typingAttributes = attributes
         } else {
-            field.attributedStringValue = NSAttributedString(string: text, attributes: attributes)
+            let string = NSMutableAttributedString(string: text, attributes: attributes)
+            Self.styleLinks(in: string)
+            if field.attributedStringValue != string {
+                field.attributedStringValue = string
+                field.window?.invalidateCursorRects(for: field)
+            }
+        }
+    }
+
+    /// Web links in the text are coloured and underlined; clicking one opens
+    /// it (Cmd-click while editing; see `FocusReportingTextField`).
+    static func styleLinks(in string: NSMutableAttributedString) {
+        for link in Links.find(in: string.string) {
+            string.addAttributes(
+                [.foregroundColor: NSColor.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue],
+                range: link.range)
         }
     }
 
@@ -178,7 +195,28 @@ final class FocusReportingTextField: NSTextField {
             onCommand(.shiftClick)
             return
         }
+        if event.clickCount == 1, let url = link(at: convert(event.locationInWindow, from: nil)) {
+            NSWorkspace.shared.open(url)
+            return
+        }
         if !RowDragTracker.track(event, from: self) { super.mouseDown(with: event) }
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        guard currentEditor() == nil else { return }
+        let layout = TextLayout(self)
+        for link in Links.find(in: stringValue) {
+            for rect in layout.rects(for: link.range) { addCursorRect(rect, cursor: .pointingHand) }
+        }
+    }
+
+    /// The web link drawn at `point` (in the field's coordinates) while it isn't being edited.
+    func link(at point: NSPoint) -> URL? {
+        guard currentEditor() == nil else { return nil }
+        let layout = TextLayout(self)
+        guard let index = layout.characterIndex(at: point) else { return nil }
+        return Links.link(at: index, in: stringValue)
     }
 
     override func becomeFirstResponder() -> Bool {
@@ -210,6 +248,14 @@ final class TaskFieldEditor: NSTextView {
     private var field: FocusReportingTextField? { delegate as? FocusReportingTextField }
 
     override func mouseDown(with event: NSEvent) {
+        // Cmd-click opens a link in the text being edited.
+        if event.modifierFlags.contains(.command), event.clickCount == 1 {
+            let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+            if let url = Links.link(at: index, in: string) ?? (index > 0 ? Links.link(at: index - 1, in: string) : nil) {
+                NSWorkspace.shared.open(url)
+                return
+            }
+        }
         guard let field, RowDragTracker.track(event, from: field) else {
             super.mouseDown(with: event)
             return
@@ -224,6 +270,48 @@ final class TaskFieldEditor: NSTextView {
             return false
         }
         return super.shouldChangeText(in: range, replacementString: string)
+    }
+}
+
+/// The text of a field that isn't being edited, laid out as its cell draws
+/// it, to find what's under the pointer.
+@MainActor
+private struct TextLayout {
+    let storage: NSTextStorage
+    let manager = NSLayoutManager()
+    let container: NSTextContainer
+    let origin: NSPoint
+
+    init(_ field: NSTextField) {
+        let frame = field.cell?.titleRect(forBounds: field.bounds) ?? field.bounds
+        storage = NSTextStorage(attributedString: field.attributedStringValue)
+        container = NSTextContainer(size: NSSize(width: frame.width, height: .greatestFiniteMagnitude))
+        // As the cell's own text drawing has.
+        container.lineFragmentPadding = 2
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        manager.ensureLayout(for: container)
+        origin = frame.origin
+    }
+
+    func characterIndex(at point: NSPoint) -> Int? {
+        let local = NSPoint(x: point.x - origin.x, y: point.y - origin.y)
+        let glyph = manager.glyphIndex(for: local, in: container, fractionOfDistanceThroughGlyph: nil)
+        guard glyph < manager.numberOfGlyphs,
+              manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).contains(local)
+        else { return nil }
+        return manager.characterIndexForGlyph(at: glyph)
+    }
+
+    func rects(for range: NSRange) -> [NSRect] {
+        var rects: [NSRect] = []
+        let glyphs = manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        manager.enumerateEnclosingRects(
+            forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container
+        ) { rect, _ in
+            rects.append(rect.offsetBy(dx: origin.x, dy: origin.y))
+        }
+        return rects
     }
 }
 

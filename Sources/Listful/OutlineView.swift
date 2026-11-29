@@ -294,7 +294,7 @@ struct NotesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, paragraph in
-                Text(verbatim: paragraph)
+                Text(Links.attributed(paragraph))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
