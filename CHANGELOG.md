@@ -4,6 +4,24 @@ Each release's section is used as its release notes: on the GitHub release
 page and in the app's update window. `scripts/release` refuses to build a
 version that has no section here.
 
+## 0.8.2 — 2026-11-29
+
+- **Web links in tasks are clickable.** Anything starting `http://` or
+  `https://` in a task is shown as a link, coloured and underlined.
+  - On the Mac, click a link in a row you're not editing to open it in
+    your browser; the pointer becomes a hand over it. While you're
+    editing the row, a click still places the cursor, so Cmd-click to
+    open the link.
+  - On iPhone and iPad, tap a link in a row you're not editing to open
+    it. Tapping elsewhere in the row edits it as before.
+  - Punctuation just after a link, such as a full stop, or a closing
+    bracket around `(https://…)`, isn't taken as part of it. Brackets
+    that belong to the address, as in Wikipedia's, are kept.
+  - Text without `http://` or `https://`, like `example.org`, isn't
+    treated as a link.
+- Links in notes (the grey text under a task that isn't a task itself)
+  are clickable too.
+
 ## 0.8.1 — 2026-11-28
 
 - **Choose the device that makes each repeating checklist.** 0.8's “Made
