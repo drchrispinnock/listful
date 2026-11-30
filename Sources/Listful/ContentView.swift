@@ -85,7 +85,11 @@ struct ListWindow: View {
     @Binding var url: URL?
 
     var body: some View {
-        Group {
+        // A ZStack with a clear background, not a Group: before the list is
+        // opened a Group would be empty, and an empty view never appears, so
+        // the onAppear that opens it would never run.
+        ZStack {
+            Color.clear
             if let url, let document = library.windowDocuments[url] {
                 DocumentDetail(document: document)
             } else if let url, !TaskLibrary.fileExists(url) {

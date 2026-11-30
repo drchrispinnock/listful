@@ -4,6 +4,13 @@ Each release's section is used as its release notes: on the GitHub release
 page and in the app's update window. `scripts/release` refuses to build a
 version that has no section here.
 
+## 0.8.4 — 2026-11-30
+
+- **Fixed: lists opened in a new window showed a blank window.** The
+  window was waiting to appear before loading its list, but with nothing
+  loaded it never counted as having appeared. It now loads the list
+  straight away.
+
 ## 0.8.3 — 2026-11-30
 
 - **Open a list in a window of its own.** Right-click a list in the
