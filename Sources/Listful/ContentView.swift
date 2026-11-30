@@ -10,24 +10,8 @@ struct ContentView: View {
             SidebarView(library: library)
                 .navigationSplitViewColumnWidth(min: 160, ideal: 200, max: 320)
         } detail: {
-            if let document = library.document, document.loadState == .downloading {
-                ContentUnavailableView {
-                    Label("Downloading from iCloud…", systemImage: "icloud.and.arrow.down")
-                } description: {
-                    Text("“\(document.fileName)” will open once it's on this Mac.")
-                }
-            } else if let document = library.document, case .failed(let message) = document.loadState {
-                ContentUnavailableView {
-                    Label("Can't Open Task List", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(message)
-                } actions: {
-                    Button("Try Again") { document.reload() }
-                }
-            } else if let document = library.document {
-                OutlineView(document: document)
-                    // Fresh row views per list, so no text field state leaks between lists.
-                    .id(ObjectIdentifier(document))
+            if let document = library.document {
+                DocumentDetail(document: document)
             } else if let missing = library.selection, library.missingFiles.contains(missing) {
                 ContentUnavailableView {
                     Label("File Not Found", systemImage: "exclamationmark.triangle")
@@ -48,6 +32,7 @@ struct ContentView: View {
                 }
             }
         }
+        .focusedSceneValue(\.taskDocument, library.document)
         .sheet(isPresented: $library.isCreatingRepeating) { NewRepeatingSheet(library: library) }
         .alert(
             "Task lists",
@@ -64,8 +49,84 @@ struct ContentView: View {
     }
 }
 
+/// An open list: its rows, or why they can't be shown yet.
+struct DocumentDetail: View {
+    let document: TaskDocument
+
+    var body: some View {
+        if document.loadState == .downloading {
+            ContentUnavailableView {
+                Label("Downloading from iCloud…", systemImage: "icloud.and.arrow.down")
+            } description: {
+                Text("“\(document.fileName)” will open once it's on this Mac.")
+            }
+        } else if case .failed(let message) = document.loadState {
+            ContentUnavailableView {
+                Label("Can't Open Task List", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(message)
+            } actions: {
+                Button("Try Again") { document.reload() }
+            }
+        } else {
+            OutlineView(document: document)
+                // Fresh row views per list, so no text field state leaks between lists.
+                .id(ObjectIdentifier(document))
+        }
+    }
+}
+
+/// A window of its own for one list (Open in New Window), beside the main
+/// window. It has its own `TaskDocument` for the file, so the same list can
+/// be open here and in the main window: each picks up the other's saves
+/// as it would another app's.
+struct ListWindow: View {
+    let library: LibraryModel
+    @Binding var url: URL?
+
+    var body: some View {
+        Group {
+            if let url, let document = library.windowDocuments[url] {
+                DocumentDetail(document: document)
+            } else if let url, !TaskLibrary.fileExists(url) {
+                ContentUnavailableView {
+                    Label("File Not Found", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text("\(url.path(percentEncoded: false)) has been moved or deleted.")
+                }
+                .navigationTitle(TaskLibrary.displayName(of: url))
+            }
+        }
+        .frame(minWidth: 360, minHeight: 240)
+        .focusedSceneValue(\.taskDocument, url.flatMap { library.windowDocuments[$0] })
+        .onAppear { if let url { library.openWindowDocument(url) } }
+        .onDisappear { if let url { library.closeWindowDocument(url) } }
+        .onChange(of: url) { old, new in
+            if let old { library.closeWindowDocument(old) }
+            if let new { library.openWindowDocument(new) }
+        }
+        // A list renamed while open here: follow it.
+        .onChange(of: url.flatMap { library.renamedLists[$0] }) { _, renamed in
+            if let renamed { url = renamed }
+        }
+    }
+}
+
+/// The open list in the window in front, which menu commands act on.
+struct FocusedDocumentKey: FocusedValueKey {
+    typealias Value = TaskDocument
+}
+
+extension FocusedValues {
+    var taskDocument: TaskDocument? {
+        get { self[FocusedDocumentKey.self] }
+        set { self[FocusedDocumentKey.self] = newValue }
+    }
+}
+
 struct SidebarView: View {
     @Bindable var library: LibraryModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         List(selection: selection) {
@@ -204,6 +265,9 @@ struct SidebarView: View {
     }
 
     @ViewBuilder private func listMenu(_ url: URL) -> some View {
+        Button("Open in New Window") { openWindow(id: ListfulApp.listWindowID, value: url) }
+            .disabled(library.missingFiles.contains(url))
+        Divider()
         if library.isLinked(url) {
             Button("Show in Finder") { library.revealInFinder(url) }
                 .disabled(library.missingFiles.contains(url))

@@ -72,6 +72,11 @@ final class LibraryModel {
     /// can be dragged onto it. Not observed: it changes on every layout.
     @ObservationIgnored var sidebarFrames: [URL: CGRect] = [:]
     private(set) var document: TaskDocument?
+    /// Lists open in windows of their own (`ListWindow`), one window each.
+    private(set) var windowDocuments: [URL: TaskDocument] = [:]
+    /// Lists renamed while open in their own window: old URL to new, so the window follows.
+    private(set) var renamedLists: [URL: URL] = [:]
+    @ObservationIgnored private var closedWindowLists: Set<URL> = []
     var selection: URL? {
         didSet {
             guard selection != oldValue else { return }
@@ -122,7 +127,7 @@ final class LibraryModel {
         terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.document?.saveNow() }
+            MainActor.assumeIsolated { self?.openDocuments.forEach { $0.saveNow() } }
         }
         // Linked files live in folders we don't watch, so re-check them
         // whenever the user comes back to the app. The open list is checked
@@ -134,7 +139,7 @@ final class LibraryModel {
                 // After this handler: it may show an alert.
                 DispatchQueue.main.async { self?.checkICloudFolder() }
                 self?.refreshLists()
-                self?.document?.checkDisk()
+                self?.openDocuments.forEach { $0.checkDisk() }
                 self?.copiesWait?.cancel()
                 self?.makeDueCopies()
             }
@@ -336,6 +341,9 @@ final class LibraryModel {
         if missing != missingFiles { missingFiles = missing }
         watchFolders()
         refreshTitles()
+        // A list open in its own window that's gone (trashed or renamed
+        // elsewhere): its window says so. Saving won't recreate it.
+        for url in windowDocuments.keys where !TaskLibrary.fileExists(url) { closeWindowDocument(url) }
 
         guard let selection else { return }
         if missing.contains(selection) {
@@ -453,16 +461,26 @@ final class LibraryModel {
 
     // MARK: - Opening
 
+    /// The main window's list and those open in windows of their own.
+    private var openDocuments: [TaskDocument] {
+        (document.map { [$0] } ?? []) + windowDocuments.values
+    }
+
+    private func makeDocument(for url: URL) -> TaskDocument {
+        let document = TaskDocument(fileURL: url, options: options)
+        document.clashMerge = RepeatingChecklists.clashMerge(
+            for: url, templates: templateLibrary, lists: library,
+            base: madeCopies.texts[TaskLibrary.displayName(of: url)])
+        return document
+    }
+
     private func openSelection() {
         document?.saveNow()
         guard let selection, !missingFiles.contains(selection) else {
             document = nil
             return
         }
-        document = TaskDocument(fileURL: selection, options: options)
-        document?.clashMerge = RepeatingChecklists.clashMerge(
-            for: selection, templates: templateLibrary, lists: library,
-            base: madeCopies.texts[TaskLibrary.displayName(of: selection)])
+        document = makeDocument(for: selection)
         document?.sidebarTargets = { [weak self] in
             guard let self else { return [:] }
             return sidebarFrames.filter { !missingFiles.contains($0.key) }
@@ -470,6 +488,32 @@ final class LibraryModel {
         let folderPath = folderURL.path.hasSuffix("/") ? folderURL.path : folderURL.path + "/"
         let saved = selection.path.hasPrefix(folderPath) ? String(selection.path.dropFirst(folderPath.count)) : selection.path
         UserDefaults.standard.set(saved, forKey: Keys.selectedList)
+    }
+
+    /// Opens `url` for a window of its own, when the window appears.
+    func openWindowDocument(_ url: URL) {
+        guard windowDocuments[url] == nil, TaskLibrary.fileExists(url) else { return }
+        windowDocuments[url] = makeDocument(for: url)
+    }
+
+    /// Saves and drops the list of a window that's closed or showing another.
+    func closeWindowDocument(_ url: URL) {
+        windowDocuments.removeValue(forKey: url)?.saveNow()
+    }
+
+    /// Before a folder is renamed or trashed: closes its lists' windows'
+    /// documents, returning their URLs.
+    @discardableResult private func closeWindowDocuments(in folder: URL) -> [URL] {
+        let inside = windowDocuments.keys.filter { $0.deletingLastPathComponent().path == folder.path }
+        inside.forEach(closeWindowDocument)
+        closedWindowLists.formUnion(inside)
+        return inside
+    }
+
+    /// Lists closed for a rename or trash that didn't happen: open them again.
+    private func reopenWindowDocuments() {
+        for url in closedWindowLists where TaskLibrary.fileExists(url) { openWindowDocument(url) }
+        closedWindowLists = []
     }
 
     /// Saves and drops the open document, so that nothing can write to its
@@ -670,7 +714,18 @@ final class LibraryModel {
             case .rename(let url) where url.hasDirectoryPath:
                 let selectedName = selection.flatMap { $0.deletingLastPathComponent().path == url.path ? $0.lastPathComponent : nil }
                 if selectedName != nil { closeDocument() }
-                let renamed = try library.renameFolder(at: url, to: nameDraft)
+                let inWindows = closeWindowDocuments(in: url)
+                let renamed: URL
+                do {
+                    renamed = try library.renameFolder(at: url, to: nameDraft)
+                } catch {
+                    reopenWindowDocuments()
+                    throw error
+                }
+                for old in inWindows {
+                    renamedLists[old] = renamed.appending(path: old.lastPathComponent)
+                }
+                closedWindowLists = []
                 if collapsedFolders.remove(url) != nil { collapsedFolders.insert(renamed) }
                 refreshLists()
                 if let selectedName {
@@ -680,7 +735,19 @@ final class LibraryModel {
             case .rename(let url):
                 let wasSelected = selection == url
                 if wasSelected { closeDocument() }
-                let renamed = try owner(of: url).renameList(at: url, to: nameDraft)
+                let inWindow = windowDocuments.removeValue(forKey: url)
+                inWindow?.saveNow()
+                let renamed: URL
+                do {
+                    renamed = try owner(of: url).renameList(at: url, to: nameDraft)
+                } catch {
+                    if let inWindow { windowDocuments[url] = inWindow }
+                    throw error
+                }
+                if inWindow != nil {
+                    renamedLists[url] = renamed
+                    openWindowDocument(renamed)
+                }
                 retitle(renamed, to: nameDraft)
                 refreshLists()
                 if wasSelected {
@@ -723,24 +790,31 @@ final class LibraryModel {
         let wasSelected = selection == url
         let neighbour = wasSelected ? neighbourInList(of: url) : nil
         if wasSelected { closeDocument() }
+        if windowDocuments[url] != nil {
+            closeWindowDocument(url)
+            closedWindowLists.insert(url)
+        }
         do {
             try owner(of: url).trashList(at: url)
         } catch {
             errorMessage = "Couldn't move \(url.lastPathComponent) to the Trash: \(error.localizedDescription)"
         }
         refreshLists()
+        reopenWindowDocuments()
         if wasSelected { selection = neighbour.flatMap { allLists.contains($0) ? $0 : nil } ?? lists.first }
     }
 
     private func trashFolder(_ url: URL) {
         let wasInside = selection.map { $0.deletingLastPathComponent().path == url.path } ?? false
         if wasInside { closeDocument() }
+        closeWindowDocuments(in: url)
         do {
             try library.trashFolder(at: url)
         } catch {
             errorMessage = "Couldn't move \(url.lastPathComponent) to the Trash: \(error.localizedDescription)"
         }
         refreshLists()
+        reopenWindowDocuments()
         if wasInside { selection = lists.first }
     }
 
@@ -820,7 +894,7 @@ final class LibraryModel {
         }
         isMakingCopies = true
         // Save first, so tasks being carried over include the latest edits.
-        if making { document?.saveNow() }
+        if making { openDocuments.forEach { $0.saveNow() } }
         let templates = templateLibrary, lists = library, open = selection
         let bases = madeCopies.texts, device = RepeatingDevice.thisMac.id
         Task {
@@ -843,7 +917,7 @@ final class LibraryModel {
             }
             if result.made.contains(where: { $0.madeText != nil }) { madeCopies.save() }
             if result.changedLists { refreshLists() }
-            if result.conflicts.merged.contains(where: { $0 == document?.fileURL }) { document?.checkDisk() }
+            for document in openDocuments where result.conflicts.merged.contains(document.fileURL) { document.checkDisk() }
             if let error = result.made.compactMap(\.error).first { errorMessage = error }
             if let conflict = result.conflicts.copies.first {
                 errorMessage = "“\(TaskLibrary.displayName(of: conflict.list))” was changed on two devices while they were "

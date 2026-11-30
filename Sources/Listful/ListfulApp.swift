@@ -22,14 +22,30 @@ struct ListfulApp: App {
                 .frame(minWidth: 520, minHeight: 300)
         }
         .defaultSize(width: 820, height: 720)
-        .commands { commands }
+        .commands { ListfulCommands(library: library, updater: updater) }
+
+        // A list in a window of its own (Open in New Window in the sidebar).
+        WindowGroup(id: Self.listWindowID, for: URL.self) { $url in
+            ListWindow(library: library, url: $url)
+        }
+        .defaultSize(width: 600, height: 640)
 
         Settings {
             SettingsView(library: library, updater: updater)
         }
     }
 
-    @CommandsBuilder private var commands: some Commands {
+    static let listWindowID = "list"
+}
+
+/// The menus. Commands on the open list act on the one in the window in
+/// front: the main window's, or a list's own window.
+struct ListfulCommands: Commands {
+    let library: LibraryModel
+    let updater: Updater
+    @FocusedValue(\.taskDocument) private var document
+
+    var body: some Commands {
         SidebarCommands()
         CommandGroup(replacing: .appInfo) {
             Button("About Listful") { AboutPanel.show() }
@@ -48,11 +64,11 @@ struct ListfulApp: App {
                 .keyboardShortcut("o")
             Button("Add Existing Folder…") { library.addExistingFolder() }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
-            Button("Reload from Disk") { library.document?.reload() }
+            Button("Reload from Disk") { document?.reload() }
                 .keyboardShortcut("r")
         }
         CommandGroup(replacing: .saveItem) {
-            Button("Save") { library.document?.saveNow() }
+            Button("Save") { document?.saveNow() }
                 .keyboardShortcut("s")
         }
         CommandMenu("Task") {
@@ -70,8 +86,8 @@ struct ListfulApp: App {
                 .keyboardShortcut(.upArrow, modifiers: [.command, .shift])
             Button("Move Down") { onFocused { $0.moveDown($1) } }
                 .keyboardShortcut(.downArrow, modifiers: [.command, .shift])
-            Button("Sort A–Z") { library.document.map { $0.sort($0.focusedID) } }
-                .disabled(library.document == nil)
+            Button("Sort A–Z") { document.map { $0.sort($0.focusedID) } }
+                .disabled(document == nil)
                 .keyboardShortcut("s", modifiers: [.command, .option])
             Divider()
             Button("Heading 1") { onFocused { $0.makeHeading(1, for: $1) } }
@@ -84,9 +100,9 @@ struct ListfulApp: App {
                 .keyboardShortcut("0", modifiers: [.command, .option])
         }
         CommandGroup(before: .sidebar) {
-            Button("Decruft Done Tasks") { library.document?.decruft() }
+            Button("Decruft Done Tasks") { document?.decruft() }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
-                .disabled(library.document == nil)
+                .disabled(document == nil)
             Toggle("Show Decrufted Tasks", isOn: Bindable(library.options).showDecrufted)
                 .keyboardShortcut("h", modifiers: [.command, .shift])
             Divider()
@@ -96,7 +112,7 @@ struct ListfulApp: App {
     /// Runs a menu action on the selected rows if there are any, otherwise
     /// on the current task.
     private func onSelectionOrFocused(_ selection: (TaskDocument) -> Void, _ focused: (TaskDocument, UUID) -> Void) {
-        if let document = library.document, document.hasSelection {
+        if let document = document, document.hasSelection {
             selection(document)
         } else {
             onFocused(focused)
@@ -105,7 +121,7 @@ struct ListfulApp: App {
 
     /// Runs a menu action on the open list's current task, if there is one.
     private func onFocused(_ action: (TaskDocument, UUID) -> Void) {
-        if let document = library.document, let id = document.focusedID { action(document, id) }
+        if let document = document, let id = document.focusedID { action(document, id) }
     }
 }
 
