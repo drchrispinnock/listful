@@ -4,6 +4,27 @@ Each release's section is used as its release notes: on the GitHub release
 page and in the app's update window. `scripts/release` refuses to build a
 version that has no section here.
 
+## 0.8.3 — 2026-11-30
+
+- **Open a list in a window of its own.** Right-click a list in the
+  sidebar and choose Open in New Window. That works for any list,
+  including repeating checklists, their copies and linked files.
+  - Each window shows one list, without a sidebar. Choosing Open in New
+    Window again for a list that already has a window brings that window
+    to the front.
+  - The menu commands (Toggle Done, Decruft, Sort, Save, Reload and the
+    rest) act on the list in the window in front.
+  - Windows left open come back when you relaunch Listful.
+  - Renaming a list, or the folder it's in, keeps its window on it. A
+    list moved to the Trash, or removed elsewhere, shows as not found in
+    its window.
+  - A list can be open in the main window and its own window at once.
+    Each saves to the file, and the other picks up the change within
+    about half a second, as it does for changes from another Mac.
+  - Tasks can't be dragged onto other lists from these windows, since
+    they have no sidebar.
+- On the Mac only for now.
+
 ## 0.8.2 — 2026-11-29
 
 - **Web links in tasks are clickable.** Anything starting `http://` or
