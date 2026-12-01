@@ -8,6 +8,15 @@ struct SidebarView: View {
 
     var body: some View {
         List(selection: $library.selection) {
+            let favourites = library.favouriteLists
+            if !favourites.isEmpty {
+                Section("Favourites") {
+                    ForEach(favourites, id: \.self) { url in
+                        ListRow(library: library, url: url, label: library.displayName(of: url),
+                                systemImage: library.templates.contains(url) ? "repeat" : "checklist")
+                    }
+                }
+            }
             Section(library.isUsingICloudFolder ? "Listful" : library.folderURL?.lastPathComponent ?? "Task Lists") {
                 ForEach(library.ungroupedLists, id: \.self) { url in
                     ListRow(library: library, url: url, label: library.displayName(of: url))
@@ -104,7 +113,20 @@ struct ListRow: View {
         .swipeActions {
             Button("Trash", systemImage: "trash", role: .destructive) { library.pendingTrash = url }
         }
+        .swipeActions(edge: .leading) {
+            if library.isFavourite(url) {
+                Button("Unfavourite", systemImage: "star.slash") { library.setFavourite(url, false) }
+            } else {
+                Button("Favourite", systemImage: "star") { library.setFavourite(url, true) }
+                    .tint(.yellow)
+            }
+        }
         .contextMenu {
+            if library.isFavourite(url) {
+                Button("Remove from Favourites", systemImage: "star.slash") { library.setFavourite(url, false) }
+            } else {
+                Button("Add to Favourites", systemImage: "star") { library.setFavourite(url, true) }
+            }
             Button("Rename…", systemImage: "pencil") { library.promptRename(url) }
             Button("Move to Trash…", systemImage: "trash", role: .destructive) { library.pendingTrash = url }
         }

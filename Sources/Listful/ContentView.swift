@@ -134,6 +134,16 @@ struct SidebarView: View {
 
     var body: some View {
         List(selection: selection) {
+            let favourites = library.favouriteLists
+            if !favourites.isEmpty {
+                Section("Favourites") {
+                    ForEach(favourites, id: \.self) { url in
+                        Label(library.displayName(of: url), systemImage: library.templates.contains(url) ? "repeat" : "checklist")
+                            .sidebarDropTarget(url, library: library, isFavourite: true)
+                            .tag(url)
+                    }
+                }
+            }
             Section(library.folderURL.lastPathComponent) {
                 ForEach(library.ungroupedLists, id: \.self) { url in
                     Label(library.displayName(of: url), systemImage: "checklist")
@@ -278,6 +288,14 @@ struct SidebarView: View {
             Divider()
             Button("Remove from Sidebar") { library.unlink(url) }
         } else {
+            if library.canPin(url) {
+                if library.isFavourite(url) {
+                    Button("Remove from Favourites") { library.setFavourite(url, false) }
+                } else {
+                    Button("Add to Favourites") { library.setFavourite(url, true) }
+                }
+                Divider()
+            }
             Button("Rename…") { library.promptRename(url) }
             Button("Show in Finder") { library.revealInFinder(url) }
             Divider()
@@ -327,13 +345,14 @@ struct SidebarView: View {
 extension View {
     /// Makes a sidebar row somewhere a task can be dragged to: reports its
     /// frame, and is highlighted while a task is over it.
-    func sidebarDropTarget(_ url: URL, library: LibraryModel) -> some View {
-        frame(maxWidth: .infinity, alignment: .leading)
+    func sidebarDropTarget(_ url: URL, library: LibraryModel, isFavourite: Bool = false) -> some View {
+        let slot = LibraryModel.SidebarSlot(url: url, isFavourite: isFavourite)
+        return frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
-                library.sidebarFrames[url] = $0
+                library.sidebarFrames[slot] = $0
             }
-            .onDisappear { library.sidebarFrames[url] = nil }
+            .onDisappear { library.sidebarFrames[slot] = nil }
             .overlay {
                 if library.document?.drag?.targetList == url {
                     RoundedRectangle(cornerRadius: 5)

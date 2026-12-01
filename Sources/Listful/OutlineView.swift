@@ -41,11 +41,17 @@ struct OutlineView: View {
                     document.outlineOrigin = $0
                 }
                 .overlay(alignment: .topLeading) { dropIndicator }
+                .background(DragAutoscroller(
+                    document: document,
+                    isActive: document.drag != nil && document.drag?.targetList == nil))
                 .onPreferenceChange(RowFramesKey.self) { frames in
                     MainActor.assumeIsolated { document.rowFrames = frames }
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                document.viewportFrame = $0
             }
             // AppKit's own scroll-to-caret doesn't reach through SwiftUI's
             // ScrollView, so keep the row being edited in view: when focus moves
@@ -95,6 +101,80 @@ struct OutlineView: View {
             .offset(y: drag.gapY - 4)
             .allowsHitTesting(false)
         }
+    }
+}
+
+/// Scrolls the outline while a row is dragged near (or past) its top or
+/// bottom edge, faster the further in, and keeps scrolling while the pointer
+/// is held still there. Sits inside the scroll view's content so it can reach
+/// the `NSScrollView` SwiftUI uses.
+struct DragAutoscroller: NSViewRepresentable {
+    let document: TaskDocument
+    let isActive: Bool
+
+    func makeNSView(context: Context) -> AutoscrollView { AutoscrollView() }
+
+    func updateNSView(_ view: AutoscrollView, context: Context) {
+        view.document = document
+        view.setActive(isActive)
+    }
+
+    static func dismantleNSView(_ view: AutoscrollView, coordinator: ()) {
+        view.setActive(false)
+    }
+}
+
+final class AutoscrollView: NSView {
+    weak var document: TaskDocument?
+    private var timer: Timer?
+
+    /// How close to an edge, in points, the pointer starts the scrolling.
+    private static let edge: CGFloat = 40
+    /// The fastest scroll, in points per tick (60 ticks a second).
+    private static let maxStep: CGFloat = 24
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func setActive(_ active: Bool) {
+        if active, timer == nil {
+            let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tick() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+        } else if !active {
+            timer?.invalidate()
+            timer = nil
+        }
+    }
+
+    private func tick() {
+        guard let document, let location = document.dragLocation,
+              let scrollView = enclosingScrollView, let documentView = scrollView.documentView
+        else { return }
+        let viewport = document.viewportFrame
+        // Positive scrolls towards the end of the list.
+        let overshoot: CGFloat =
+            if location.y < viewport.minY + Self.edge { location.y - (viewport.minY + Self.edge) }
+            else if location.y > viewport.maxY - Self.edge { location.y - (viewport.maxY - Self.edge) }
+            else { 0 }
+        guard overshoot != 0 else { return }
+        let step = min(max(overshoot / 3, -Self.maxStep), Self.maxStep)
+
+        let clip = scrollView.contentView
+        var bounds = clip.bounds
+        let before = bounds.origin.y
+        bounds.origin.y += documentView.isFlipped ? step : -step
+        bounds = clip.constrainBoundsRect(bounds)
+        guard bounds.origin.y != before else { return }
+        clip.scroll(to: bounds.origin)
+        scrollView.reflectScrolledClipView(clip)
+
+        // The outline has moved up the window by however far it scrolled
+        // down; SwiftUI reports that a frame later, so allow for it now.
+        let scrolled = documentView.isFlipped ? bounds.origin.y - before : before - bounds.origin.y
+        document.outlineOrigin.y -= scrolled
+        document.refreshDrag()
     }
 }
 

@@ -68,9 +68,18 @@ final class LibraryModel {
     /// away, and templates whose finished earlier copies are shown.
     var collapsedTemplates: Set<URL> = []
     var expandedEarlier: Set<URL> = []
+    /// Lists pinned to the top of the sidebar, shared through the folder.
+    private(set) var favourites = Favourites()
+    @ObservationIgnored private var favouritesTask: Task<Void, Never>?
+    /// A sidebar row a task can be dropped on. A favourite has two: its
+    /// own and the one under Favourites.
+    struct SidebarSlot: Hashable {
+        let url: URL
+        var isFavourite = false
+    }
     /// Each visible sidebar row's frame in window coordinates, so a task
     /// can be dragged onto it. Not observed: it changes on every layout.
-    @ObservationIgnored var sidebarFrames: [URL: CGRect] = [:]
+    @ObservationIgnored var sidebarFrames: [SidebarSlot: CGRect] = [:]
     private(set) var document: TaskDocument?
     /// Lists open in windows of their own (`ListWindow`), one window each.
     private(set) var windowDocuments: [URL: TaskDocument] = [:]
@@ -341,6 +350,7 @@ final class LibraryModel {
         if missing != missingFiles { missingFiles = missing }
         watchFolders()
         refreshTitles()
+        refreshFavourites()
         // A list open in its own window that's gone (trashed or renamed
         // elsewhere): its window says so. Saving won't recreate it.
         for url in windowDocuments.keys where !TaskLibrary.fileExists(url) { closeWindowDocument(url) }
@@ -398,6 +408,59 @@ final class LibraryModel {
             guard !Task.isCancelled else { return }
             if current != titles { titles = current }
             if finished != finishedLists { finishedLists = finished }
+        }
+    }
+
+    // MARK: - Favourites
+
+    /// The pinned lists that are here, in pinned order. Only lists in the
+    /// lists folder (its subfolders and templates too) can be pinned, since
+    /// the pins are shared with other devices.
+    var favouriteLists: [URL] {
+        favourites.lists(among: lists + templates + subfolders.flatMap(\.lists), in: folderURL)
+    }
+
+    func canPin(_ url: URL) -> Bool {
+        !isLinked(url) && Favourites.path(of: url, in: folderURL) != nil
+    }
+
+    func isFavourite(_ url: URL) -> Bool {
+        Favourites.path(of: url, in: folderURL).map(favourites.contains) ?? false
+    }
+
+    func setFavourite(_ url: URL, _ pinned: Bool) {
+        guard let path = Favourites.path(of: url, in: folderURL) else { return }
+        updateFavourites { pinned ? $0.pin(path) : $0.unpin(path) }
+    }
+
+    /// Applies `change` now, and to the file off the main thread (iCloud can
+    /// stall it), re-reading the file first so another device's pins stay.
+    private func updateFavourites(_ change: @escaping @Sendable (inout Favourites) -> Void) {
+        var changed = favourites
+        change(&changed)
+        guard changed != favourites else { return }
+        favourites = changed
+        let folder = folderURL
+        favouritesTask?.cancel()
+        Task {
+            let result = await Task.detached { Result { try Favourites.update(in: folder, change) } }.value
+            guard folder == folderURL else { return }
+            switch result {
+            case .success(let saved): if saved != favourites { favourites = saved }
+            case .failure(let error): errorMessage = "Couldn't save Favourites: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Re-reads the favourites file off the main thread. One iCloud hasn't
+    /// downloaded yet leaves the current ones showing.
+    private func refreshFavourites() {
+        let folder = folderURL
+        favouritesTask?.cancel()
+        favouritesTask = Task {
+            let loaded = await Task.detached { try? Favourites.load(in: folder) }.value
+            guard !Task.isCancelled, folder == folderURL, let loaded, loaded != favourites else { return }
+            favourites = loaded
         }
     }
 
@@ -482,8 +545,8 @@ final class LibraryModel {
         }
         document = makeDocument(for: selection)
         document?.sidebarTargets = { [weak self] in
-            guard let self else { return [:] }
-            return sidebarFrames.filter { !missingFiles.contains($0.key) }
+            guard let self else { return [] }
+            return sidebarFrames.compactMap { missingFiles.contains($0.key.url) ? nil : ($0.key.url, $0.value) }
         }
         let folderPath = folderURL.path.hasSuffix("/") ? folderURL.path : folderURL.path + "/"
         let saved = selection.path.hasPrefix(folderPath) ? String(selection.path.dropFirst(folderPath.count)) : selection.path
@@ -725,6 +788,9 @@ final class LibraryModel {
                 for old in inWindows {
                     renamedLists[old] = renamed.appending(path: old.lastPathComponent)
                 }
+                if let old = Favourites.path(of: url, in: folderURL), let new = Favourites.path(of: renamed, in: folderURL) {
+                    updateFavourites { $0.renameFolder(old, to: new) }
+                }
                 closedWindowLists = []
                 if collapsedFolders.remove(url) != nil { collapsedFolders.insert(renamed) }
                 refreshLists()
@@ -747,6 +813,9 @@ final class LibraryModel {
                 if inWindow != nil {
                     renamedLists[url] = renamed
                     openWindowDocument(renamed)
+                }
+                if let old = Favourites.path(of: url, in: folderURL), let new = Favourites.path(of: renamed, in: folderURL) {
+                    updateFavourites { $0.rename(old, to: new) }
                 }
                 retitle(renamed, to: nameDraft)
                 refreshLists()
@@ -796,6 +865,7 @@ final class LibraryModel {
         }
         do {
             try owner(of: url).trashList(at: url)
+            if let path = Favourites.path(of: url, in: folderURL) { updateFavourites { $0.unpin(path) } }
         } catch {
             errorMessage = "Couldn't move \(url.lastPathComponent) to the Trash: \(error.localizedDescription)"
         }
@@ -810,6 +880,7 @@ final class LibraryModel {
         closeWindowDocuments(in: url)
         do {
             try library.trashFolder(at: url)
+            if let path = Favourites.path(of: url, in: folderURL) { updateFavourites { $0.unpinFolder(path) } }
         } catch {
             errorMessage = "Couldn't move \(url.lastPathComponent) to the Trash: \(error.localizedDescription)"
         }

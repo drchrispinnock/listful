@@ -379,15 +379,33 @@ public struct Outline: Equatable, Sendable {
     /// subtree): where the subtree would go and the depths it may take.
     /// Beyond `moveDepths`, the depth is capped by the visible row above, so a
     /// drop below a collapsed task can make it that task's last child but
-    /// can't burrow deeper into what's hidden.
+    /// can't burrow deeper into what's hidden. Nor can it become a child of a
+    /// hidden (decrufted) task between the two: at each depth, the task it
+    /// would land under must be the row above or one of that row's ancestors.
     public func dropTarget(
         moving index: Int, afterVisible previous: Int?, beforeVisible next: Int?
     ) -> (destination: Int, depths: ClosedRange<Int>)? {
         let destination = next ?? items.count
         guard let depths = moveDepths(at: index, to: destination) else { return nil }
         let visibleMax = previous.map { items[$0].isHeading ? 0 : items[$0].depth + 1 } ?? 0
-        let capped = depths.lowerBound...max(depths.lowerBound, min(depths.upperBound, visibleMax))
-        return (destination, capped)
+        var upper = max(depths.lowerBound, min(depths.upperBound, visibleMax))
+        if let previous {
+            var shown: Set<Int> = [previous]
+            var ancestor = parentIndex(previous)
+            while let a = ancestor {
+                shown.insert(a)
+                ancestor = parentIndex(a)
+            }
+            let end = subtreeEnd(index)
+            while upper > depths.lowerBound {
+                let parent = items[..<destination].indices.last { i in
+                    (i < index || i >= end) && items[i].depth < upper
+                }
+                if let parent, shown.contains(parent) { break }
+                upper -= 1
+            }
+        }
+        return (destination, depths.lowerBound...upper)
     }
 
     /// Moves the item and its subtree to just before `destination` (see

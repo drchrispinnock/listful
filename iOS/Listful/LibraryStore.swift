@@ -56,6 +56,10 @@ final class LibraryStore {
     }
     var collapsedFolders: Set<URL> = []
     var expandedEarlier: Set<URL> = []
+    /// Lists pinned to the top of the sidebar, shared through the folder
+    /// with the Mac and other devices.
+    private(set) var favourites = Favourites()
+    @ObservationIgnored private var favouritesTask: Task<Void, Never>?
 
     var namePrompt: NamePrompt?
     var nameDraft = ""
@@ -171,12 +175,65 @@ final class LibraryStore {
         }
         if currentSubfolders != subfolders { subfolders = currentSubfolders }
         refreshTitles()
+        refreshFavourites()
 
         if let selection, !allLists.contains(selection) {
             // Gone (renamed or trashed elsewhere). Saving won't recreate it;
             // unsaved edits are kept in a copy.
             closeDocument()
             self.selection = nil
+        }
+    }
+
+    // MARK: - Favourites
+
+    /// The pinned lists that are here, in pinned order.
+    var favouriteLists: [URL] {
+        guard let folderURL else { return [] }
+        return favourites.lists(among: allLists, in: folderURL)
+    }
+
+    private func favouritePath(of url: URL) -> String? {
+        folderURL.flatMap { Favourites.path(of: url, in: $0) }
+    }
+
+    func isFavourite(_ url: URL) -> Bool {
+        favouritePath(of: url).map(favourites.contains) ?? false
+    }
+
+    func setFavourite(_ url: URL, _ pinned: Bool) {
+        guard let path = favouritePath(of: url) else { return }
+        updateFavourites { pinned ? $0.pin(path) : $0.unpin(path) }
+    }
+
+    /// Applies `change` now, and to the file off the main thread, re-reading
+    /// the file first so another device's pins stay.
+    private func updateFavourites(_ change: @escaping @Sendable (inout Favourites) -> Void) {
+        guard let folder = folderURL else { return }
+        var changed = favourites
+        change(&changed)
+        guard changed != favourites else { return }
+        favourites = changed
+        favouritesTask?.cancel()
+        Task {
+            let result = await Task.detached { Result { try Favourites.update(in: folder, change) } }.value
+            guard folder == folderURL else { return }
+            switch result {
+            case .success(let saved): if saved != favourites { favourites = saved }
+            case .failure(let error): errorMessage = "Couldn't save Favourites: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Re-reads the favourites file off the main thread. One iCloud hasn't
+    /// downloaded yet leaves the current ones showing (reading it asks for it).
+    private func refreshFavourites() {
+        guard let folder = folderURL else { return }
+        favouritesTask?.cancel()
+        favouritesTask = Task {
+            let loaded = await Task.detached { try? Favourites.load(in: folder) }.value
+            guard !Task.isCancelled, folder == folderURL, let loaded, loaded != favourites else { return }
+            favourites = loaded
         }
     }
 
@@ -355,6 +412,9 @@ final class LibraryStore {
                 }
                 if selectedName != nil { closeDocument() }
                 let renamed = try library.renameFolder(at: url, to: nameDraft)
+                if let old = favouritePath(of: url), let new = favouritePath(of: renamed) {
+                    updateFavourites { $0.renameFolder(old, to: new) }
+                }
                 refresh()
                 if let selectedName {
                     selection = nil
@@ -364,6 +424,9 @@ final class LibraryStore {
                 let wasSelected = selection == url
                 if wasSelected { closeDocument() }
                 let renamed = try owner(of: url).renameList(at: url, to: nameDraft)
+                if let old = favouritePath(of: url), let new = favouritePath(of: renamed) {
+                    updateFavourites { $0.rename(old, to: new) }
+                }
                 retitle(renamed, to: nameDraft)
                 refresh()
                 if wasSelected {
@@ -392,8 +455,10 @@ final class LibraryStore {
         do {
             if url.hasDirectoryPath {
                 try library.trashFolder(at: url)
+                if let path = favouritePath(of: url) { updateFavourites { $0.unpinFolder(path) } }
             } else {
                 try owner(of: url).trashList(at: url)
+                if let path = favouritePath(of: url) { updateFavourites { $0.unpin(path) } }
             }
         } catch {
             errorMessage = "Couldn't move “\(url.lastPathComponent)” to the Trash: \(error.localizedDescription)"

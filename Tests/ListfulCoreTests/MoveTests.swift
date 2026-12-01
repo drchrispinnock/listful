@@ -101,6 +101,22 @@ import Testing
         #expect(!o.items[0].isCollapsed)
     }
 
+    @Test func dropCantNestUnderAHiddenTask() {
+        // d is decrufted and hidden: visible rows p, q, n, m.
+        let o = outline(["p:0", "q:1", "d:0", "n:0", "m:0"])
+        // m between q and n lands after d; as d's child it would vanish.
+        let target = o.dropTarget(moving: 4, afterVisible: 1, beforeVisible: 3)
+        #expect(target?.destination == 3)
+        #expect(target?.depths == 0...0)
+    }
+
+    @Test func dropAfterAHiddenSubtaskStaysUnderTheVisibleParent() {
+        // d (hidden) is p's child: m between p and n can still join p.
+        let o = outline(["p:0", "d:1", "n:0", "m:0"])
+        let target = o.dropTarget(moving: 3, afterVisible: 0, beforeVisible: 2)
+        #expect(target?.depths == 0...1)
+    }
+
     @Test func dropTargetAtTop() {
         let o = outline(["a:0", "b:0", "c:1"])
         let target = o.dropTarget(moving: 1, afterVisible: nil, beforeVisible: 0)

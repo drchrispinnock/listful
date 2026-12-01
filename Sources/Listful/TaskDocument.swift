@@ -215,18 +215,34 @@ final class TaskDocument {
     @ObservationIgnored var outlineOrigin: CGPoint = .zero
     /// The sidebar's lists and their frames in window coordinates, which a
     /// row can be dragged onto to move it there.
-    @ObservationIgnored var sidebarTargets: () -> [URL: CGRect] = { [:] }
+    @ObservationIgnored var sidebarTargets: () -> [(url: URL, frame: CGRect)] = { [] }
+    /// The outline's scroll view in window coordinates, for scrolling while
+    /// a row is dragged near its top or bottom.
+    @ObservationIgnored var viewportFrame: CGRect = .zero
+    /// The last pointer position `updateDrag` was given, so the drop target
+    /// can be worked out again when the outline scrolls under a still pointer.
+    @ObservationIgnored private var lastDragInput: (id: UUID, location: CGPoint, translation: CGSize, indentWidth: CGFloat)?
+    /// Where the pointer is during a drag, in window coordinates.
+    var dragLocation: CGPoint? { drag == nil ? nil : lastDragInput?.location }
+
+    /// Works out the drop target again for the pointer's last position, after
+    /// the outline has scrolled beneath it.
+    func refreshDrag() {
+        guard drag != nil, let input = lastDragInput else { return }
+        updateDrag(input.id, location: input.location, translation: input.translation, indentWidth: input.indentWidth)
+    }
 
     /// Follows a drag of `id`'s bullet (`location` in window coordinates).
     /// Over another list in the sidebar, the row would move there. Otherwise
     /// the gap is the one nearest the pointer, among the rows outside the
     /// dragged subtree, and dragging sideways by an indent changes the depth by one.
     func updateDrag(_ id: UUID, location windowLocation: CGPoint, translation: CGSize, indentWidth: CGFloat) {
+        lastDragInput = (id, windowLocation, translation, indentWidth)
         guard let index = outline.index(of: id) else { return }
         let end = outline.subtreeEnd(index)
         let movingIDs = drag?.id == id ? drag!.movingIDs : Set(outline.items[index..<end].map(\.id))
 
-        if let target = sidebarTargets().first(where: { $0.key != fileURL && $0.value.contains(windowLocation) })?.key {
+        if let target = sidebarTargets().first(where: { $0.url != fileURL && $0.frame.contains(windowLocation) })?.url {
             let newDrag = RowDrag(id: id, movingIDs: movingIDs, destination: index, depth: 0, gapY: 0, targetList: target)
             if newDrag != drag { drag = newDrag }
             return
@@ -256,6 +272,7 @@ final class TaskDocument {
 
     /// Drops the dragged row where `updateDrag` last put it.
     func endDrag() {
+        lastDragInput = nil
         guard let drag else { return }
         self.drag = nil
         if let target = drag.targetList {

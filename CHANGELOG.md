@@ -4,6 +4,30 @@ Each release's section is used as its release notes: on the GitHub release
 page and in the app's update window. `scripts/release` refuses to build a
 version that has no section here.
 
+## 0.8.6 — 2026-12-01
+
+- **Favourites.** Pin the lists you use most to a Favourites section at
+  the top of the sidebar.
+  - On the Mac, right-click a list and choose Add to Favourites (or
+    Remove from Favourites). On iPhone and iPad, long-press a list for
+    the same, or swipe it to the right.
+  - Favourites are kept in the lists folder, so they sync through iCloud
+    Drive: a list pinned on the Mac is pinned on your iPhone too.
+  - Lists in folders and repeating checklists can be pinned. Files and
+    folders added from outside the lists folder can't.
+  - A favourite also stays where it always was in the sidebar. On the
+    Mac you can drag a task onto either row to move it to that list.
+  - Renaming a list or folder keeps it pinned; moving it to the Trash
+    unpins it.
+- **Dragging a task scrolls the list.** On the Mac, drag a task's bullet
+  near the top or bottom of the list and the list scrolls, faster the
+  closer you are to the edge, so you can move a task further than one
+  screen.
+- **Fixed: a dragged task could disappear into a hidden task.** With
+  decrufted tasks hidden, dropping a task just after one could make it
+  that hidden task's subtask, so it vanished. It now goes under the
+  visible task above instead.
+
 ## 0.8.5 — 2026-12-01
 
 - **Fixed: on a task that wraps onto several lines, the bullet sat
