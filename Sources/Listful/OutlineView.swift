@@ -119,11 +119,16 @@ struct TaskRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
+            // Top-aligned, with the controls one line tall, so they sit
+            // beside the first line of a wrapped row rather than its middle.
+            HStack(alignment: .top, spacing: 6) {
                 disclosure
+                    .frame(height: TaskTextField.lineHeight(for: font))
                 // The text field stays at a fixed position in the stack so it
                 // keeps its identity (and focus) when a task becomes a heading.
-                if !item.isHeading { checkbox }
+                if !item.isHeading {
+                    checkbox.frame(height: TaskTextField.lineHeight(for: font))
+                }
                 TaskTextField(
                     text: item.title,
                     font: font,

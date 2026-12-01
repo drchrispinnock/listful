@@ -4,6 +4,14 @@ Each release's section is used as its release notes: on the GitHub release
 page and in the app's update window. `scripts/release` refuses to build a
 version that has no section here.
 
+## 0.8.5 — 2026-12-01
+
+- **Fixed: on a task that wraps onto several lines, the bullet sat
+  halfway down.** The bullet (or tick box) and the collapse arrow now
+  line up with the task's first line, as they do for headings. Tasks
+  that fit on one line look the same as before.
+- On the Mac only: the iPhone and iPad app already did this.
+
 ## 0.8.4 — 2026-11-30
 
 - **Fixed: lists opened in a new window showed a blank window.** The

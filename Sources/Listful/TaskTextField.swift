@@ -38,6 +38,17 @@ struct TaskTextField: NSViewRepresentable {
 
     static let bodyFont = NSFont.systemFont(ofSize: NSFont.systemFontSize + 1)
 
+    /// The height of one line of text in a row field, measured as
+    /// `sizeThatFits` measures, so controls beside a row can line up with
+    /// its first line.
+    static func lineHeight(for font: NSFont) -> CGFloat {
+        let cell = NSTextFieldCell(textCell: " ")
+        cell.isBordered = false
+        cell.isBezeled = false
+        cell.font = font
+        return ceil(cell.cellSize.height)
+    }
+
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> FocusReportingTextField {
