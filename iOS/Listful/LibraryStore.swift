@@ -56,6 +56,14 @@ final class LibraryStore {
     }
     var collapsedFolders: Set<URL> = []
     var expandedEarlier: Set<URL> = []
+    /// What `selection` is when the Scheduled smart list is shown. Not a
+    /// file, so it's never among the lists.
+    static let scheduledURL = URL(string: "listful:scheduled")!
+    var isShowingScheduled: Bool { selection == Self.scheduledURL }
+    /// Every task with a due date across the lists (not templates).
+    private(set) var scheduledTasks: [ScheduledTask] = []
+    /// Today, for grouping and labelling due dates.
+    private(set) var today = DueDate.today()
     /// Lists pinned to the top of the sidebar, shared through the folder
     /// with the Mac and other devices.
     private(set) var favourites = Favourites()
@@ -154,8 +162,12 @@ final class LibraryStore {
         self.library = library
         templateLibrary = TaskLibrary(folderURL: library.templatesFolderURL)
         refresh()
-        let restored = saved.map { url.appending(path: $0) }
-        selection = allLists.first { $0.path == restored?.path }
+        if saved == Self.scheduledURL.absoluteString {
+            selection = Self.scheduledURL
+        } else {
+            let restored = saved.map { url.appending(path: $0) }
+            selection = allLists.first { $0.path == restored?.path }
+        }
         makeDueCopies()
     }
 
@@ -177,7 +189,7 @@ final class LibraryStore {
         refreshTitles()
         refreshFavourites()
 
-        if let selection, !allLists.contains(selection) {
+        if let selection, selection != Self.scheduledURL, !allLists.contains(selection) {
             // Gone (renamed or trashed elsewhere). Saving won't recreate it;
             // unsaved edits are kept in a copy.
             closeDocument()
@@ -239,29 +251,85 @@ final class LibraryStore {
 
     private func refreshTitles() {
         let urls = allLists
+        let templates = Set(templates)
+        let now = DueDate.today()
+        if now != today { today = now }
         titlesTask?.cancel()
         titlesTask = Task {
-            let (current, finished) = await Task.detached { Self.readTitles(of: urls) }.value
+            let (current, finished, dated) = await Task.detached { Self.readTitles(of: urls, templates: templates) }.value
             guard !Task.isCancelled else { return }
             if current != titles { titles = current }
             if finished != finishedLists { finishedLists = finished }
+            if dated != scheduledTasks { scheduledTasks = dated }
         }
     }
 
     /// Also starts downloading lists that are only in iCloud, since reading
     /// a placeholder asks for it.
-    nonisolated private static func readTitles(of urls: [URL]) -> ([URL: String], Set<URL>) {
+    nonisolated private static func readTitles(
+        of urls: [URL], templates: Set<URL>
+    ) -> ([URL: String], Set<URL>, [ScheduledTask]) {
         var titles: [URL: String] = [:]
         var finished: Set<URL> = []
+        var dated: [ScheduledTask] = []
         for url in urls {
             guard let text = try? MarkdownFileStore(fileURL: url).readText() else { continue }
             let outline = MarkdownCodec.decode(text)
+            if !templates.contains(url) { dated += ScheduledTasks.tasks(in: outline, list: url) }
             if !RepeatingChecklists.hasOpenTasks(outline) { finished.insert(url) }
             if let title = outline.title?.trimmingCharacters(in: .whitespaces), !title.isEmpty {
                 titles[url] = title
             }
         }
-        return (titles, finished)
+        return (titles, finished, dated)
+    }
+
+    // MARK: - Scheduled
+
+    /// Ticks a task off (or back on) from Scheduled: through the open
+    /// document if it's that list, else straight to the file.
+    func setDone(_ done: Bool, _ task: ScheduledTask) {
+        change(task, shown: ScheduledTask(
+            list: task.list, index: task.index, title: task.title, state: done ? .done : .open,
+            due: task.due, parents: task.parents)
+        ) { document, id in document.setDone(done, id) } inFile: { try ScheduledTasks.setDone(done, task) }
+    }
+
+    func setDue(_ due: DueDate?, _ task: ScheduledTask) {
+        change(task, shown: due.map {
+            ScheduledTask(list: task.list, index: task.index, title: task.title, state: task.state, due: $0, parents: task.parents)
+        }) { document, id in document.setDue(due, for: id) } inFile: { try ScheduledTasks.setDue(due, task) }
+    }
+
+    private func change(
+        _ task: ScheduledTask, shown: ScheduledTask?,
+        inDocument: (ListDocument, UUID) -> Void,
+        inFile: @escaping @Sendable () throws -> Bool
+    ) {
+        if let i = scheduledTasks.firstIndex(of: task) {
+            if let shown { scheduledTasks[i] = shown } else { scheduledTasks.remove(at: i) }
+        }
+        if let document, document.fileURL == task.list, document.loadState == .loaded {
+            if let i = ScheduledTasks.locate(task, in: document.outline) {
+                inDocument(document, document.outline.items[i].id)
+                document.saveNow()
+            }
+            refreshTitles()
+            return
+        }
+        Task {
+            let result = await Task.detached { Result { try inFile() } }.value
+            if case .failure(let error) = result {
+                errorMessage = "Couldn't change “\(TaskLibrary.displayName(of: task.list))”: \(error.localizedDescription)"
+            }
+            refreshTitles()
+        }
+    }
+
+    /// Opens the task's list with the task in view.
+    func show(_ task: ScheduledTask) {
+        selection = task.list
+        document?.reveal(task)
     }
 
     // MARK: - Coming and going
@@ -338,6 +406,12 @@ final class LibraryStore {
 
     private func openSelection() {
         document?.saveNow()
+        if selection == Self.scheduledURL {
+            document = nil
+            refreshTitles()
+            UserDefaults.standard.set(Self.scheduledURL.absoluteString, forKey: Keys.selectedList)
+            return
+        }
         guard let selection, let folderURL else {
             document = nil
             return

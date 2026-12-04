@@ -6,12 +6,13 @@
 
 ## Bugs/Features
 
-- [x] Pinned list of Favourites
 - [ ] List for cold start that explains everything!
-- [x] When dragging an item, the screen should scroll. Also it should not be possible to drag into a decrufted and not visible item
-
-## Scheduled
-
-- [ ] Allow any file in favourites (if it doesn't exist on this machine it might elsehwere, but don't show it
+- [ ] Need an API to add tasks (e.g. like Reminders)
+- [ ] It would be good to be able to get to Apple Reminders too
 - [ ] Mark a list as non-decruftable - i.e. you cannot delete completed tasks (e.g. Pink Floyd album list, Reading list, etc)
-- [ ] 
+
+## Needs Tested
+
+- [ ] Other files are allowed to be favourites. If the file doesn't exist, just hide it.
+- [ ] Assign a date to a task (we can do it in a comment as always)
+- [ ] Smart lists - first by date but later by other things

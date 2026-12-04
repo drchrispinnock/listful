@@ -192,6 +192,45 @@ final class TaskDocument {
         mutate { $0.toggleDone(at: i) }
     }
 
+    func setDone(_ done: Bool, _ id: UUID) {
+        guard let i = outline.index(of: id), (outline.items[i].state == .open) == done else { return }
+        mutate { $0.setDone(done, at: [i]) }
+    }
+
+    // MARK: - Due dates
+
+    /// The task whose date picker is showing, if any.
+    var datePickerID: UUID?
+
+    func setDue(_ due: DueDate?, for id: UUID) {
+        guard let i = outline.index(of: id), !outline.items[i].isHeading, outline.items[i].due != due else { return }
+        mutate { $0.setDue(due, at: i) }
+    }
+
+    /// Shows the date picker for a task (the focused one by default).
+    func editDue(_ id: UUID? = nil) {
+        guard let id = id ?? focusedID, let i = outline.index(of: id), !outline.items[i].isHeading else { return }
+        datePickerID = id
+    }
+
+    /// A task found by Scheduled, to show once the list is loaded.
+    @ObservationIgnored private var pendingReveal: ScheduledTask?
+
+    /// Brings a task from Scheduled into view (expanding what it's under)
+    /// and puts the caret in it.
+    func reveal(_ task: ScheduledTask) {
+        guard loadState == .loaded else {
+            pendingReveal = task
+            return
+        }
+        guard let i = ScheduledTasks.locate(task, in: outline) else { return }
+        let id = outline.items[i].id
+        var expanded = outline
+        expanded.expandAncestors(of: i)
+        if expanded != outline { mutate { $0 = expanded } }
+        requestFocus(id)
+    }
+
     // MARK: - Dragging rows
 
     /// A row being dragged by its bullet, with where it would land.
@@ -644,6 +683,10 @@ final class TaskDocument {
         showsListTitle = outline.title != nil
         focusedID = nil
         focusRequestID = nil
+        if loadState == .loaded, let task = pendingReveal {
+            pendingReveal = nil
+            reveal(task)
+        }
     }
 
     /// Picks up changes made to the file elsewhere. With no unsaved edits

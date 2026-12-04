@@ -10,7 +10,9 @@ struct ContentView: View {
             SidebarView(library: library)
                 .navigationSplitViewColumnWidth(min: 160, ideal: 200, max: 320)
         } detail: {
-            if let document = library.document {
+            if library.isShowingScheduled {
+                ScheduledView(library: library)
+            } else if let document = library.document {
                 DocumentDetail(document: document)
             } else if let missing = library.selection, library.missingFiles.contains(missing) {
                 ContentUnavailableView {
@@ -134,13 +136,21 @@ struct SidebarView: View {
 
     var body: some View {
         List(selection: selection) {
+            Section {
+                Label("Scheduled", systemImage: "calendar")
+                    .badge(ScheduledTasks.dueCount(library.scheduledTasks, today: library.today))
+                    .tag(LibraryModel.scheduledURL)
+                    .help("Tasks with a date, from all your lists")
+            }
             let favourites = library.favouriteLists
             if !favourites.isEmpty {
                 Section("Favourites") {
                     ForEach(favourites, id: \.self) { url in
-                        Label(library.displayName(of: url), systemImage: library.templates.contains(url) ? "repeat" : "checklist")
+                        Label(library.displayName(of: url), systemImage: favouriteSymbol(url))
                             .sidebarDropTarget(url, library: library, isFavourite: true)
                             .tag(url)
+                            .help(library.isLinked(url) || library.folderGroup(containing: url)?.isLinked == true
+                                  ? url.path(percentEncoded: false) : "")
                     }
                 }
             }
@@ -183,7 +193,7 @@ struct SidebarView: View {
         }
         .onDeleteCommand {
             // Delete never touches a linked file; it only leaves the sidebar.
-            guard let selection = library.selection else { return }
+            guard let selection = library.selection, !library.isShowingScheduled else { return }
             if library.isLinked(selection) { library.unlink(selection) } else { library.confirmTrash(selection) }
         }
         .dropDestination(for: URL.self) { urls, _ in
@@ -268,8 +278,23 @@ struct SidebarView: View {
         Button("Add Existing Folder…") { library.addExistingFolder() }
     }
 
+    private func favouriteSymbol(_ url: URL) -> String {
+        if library.templates.contains(url) { return "repeat" }
+        return library.isLinked(url) ? "doc.text" : "checklist"
+    }
+
+    @ViewBuilder private func favouriteItem(_ url: URL) -> some View {
+        if library.isFavourite(url) {
+            Button("Remove from Favourites") { library.setFavourite(url, false) }
+        } else {
+            Button("Add to Favourites") { library.setFavourite(url, true) }
+        }
+    }
+
     @ViewBuilder private func contextMenu(for url: URL?) -> some View {
-        if let url, url.hasDirectoryPath {
+        if url == LibraryModel.scheduledURL {
+            EmptyView()
+        } else if let url, url.hasDirectoryPath {
             folderMenu(url)
         } else if let url {
             listMenu(url)
@@ -283,19 +308,15 @@ struct SidebarView: View {
             .disabled(library.missingFiles.contains(url))
         Divider()
         if library.isLinked(url) {
+            favouriteItem(url)
+            Divider()
             Button("Show in Finder") { library.revealInFinder(url) }
                 .disabled(library.missingFiles.contains(url))
             Divider()
             Button("Remove from Sidebar") { library.unlink(url) }
         } else {
-            if library.canPin(url) {
-                if library.isFavourite(url) {
-                    Button("Remove from Favourites") { library.setFavourite(url, false) }
-                } else {
-                    Button("Add to Favourites") { library.setFavourite(url, true) }
-                }
-                Divider()
-            }
+            favouriteItem(url)
+            Divider()
             Button("Rename…") { library.promptRename(url) }
             Button("Show in Finder") { library.revealInFinder(url) }
             Divider()

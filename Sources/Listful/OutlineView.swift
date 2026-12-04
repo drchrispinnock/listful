@@ -220,6 +220,22 @@ struct TaskRow: View {
                     onFocus: { document.didFocus(item.id) },
                     onCommand: handle
                 )
+                // The date picker's anchor: the date if there is one, else
+                // the row's trailing edge.
+                Group {
+                    if let due = item.due, !item.isHeading {
+                        DueChip(due: due, isDone: item.state != .open) { document.editDue(item.id) }
+                            .frame(height: TaskTextField.lineHeight(for: font))
+                    } else {
+                        Color.clear.frame(width: 1, height: TaskTextField.lineHeight(for: font))
+                    }
+                }
+                .popover(isPresented: datePickerShown, arrowEdge: .bottom) {
+                    DuePicker(due: item.due) { due in
+                        document.setDue(due, for: item.id)
+                        document.datePickerID = nil
+                    }
+                }
             }
             let notes = MarkdownCodec.paragraphs(of: item.notes)
             if !notes.isEmpty {
@@ -247,6 +263,17 @@ struct TaskRow: View {
                     value: [item.id: geometry.frame(in: .named(OutlineView.space))])
             }
         }
+    }
+
+    private var datePickerShown: Binding<Bool> {
+        Binding(
+            get: { document.datePickerID == item.id },
+            set: { shown in
+                guard !shown, document.datePickerID == item.id else { return }
+                document.datePickerID = nil
+                // Back to typing in the row.
+                document.requestFocus(item.id)
+            })
     }
 
     private var opacity: Double {

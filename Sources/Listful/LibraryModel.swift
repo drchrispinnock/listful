@@ -70,6 +70,15 @@ final class LibraryModel {
     var expandedEarlier: Set<URL> = []
     /// Lists pinned to the top of the sidebar, shared through the folder.
     private(set) var favourites = Favourites()
+    /// What `selection` is when the Scheduled smart list is shown. Not a
+    /// file, so it's never among the lists.
+    static let scheduledURL = URL(string: "listful:scheduled")!
+    var isShowingScheduled: Bool { selection == Self.scheduledURL }
+    /// Every task with a due date, across the lists (not templates), read
+    /// along with the lists' titles.
+    private(set) var scheduledTasks: [ScheduledTask] = []
+    /// Today, for grouping and labelling due dates; moves on at midnight.
+    private(set) var today = DueDate.today()
     @ObservationIgnored private var favouritesTask: Task<Void, Never>?
     /// A sidebar row a task can be dropped on. A favourite has two: its
     /// own and the one under Favourites.
@@ -147,6 +156,7 @@ final class LibraryModel {
             MainActor.assumeIsolated {
                 // After this handler: it may show an alert.
                 DispatchQueue.main.async { self?.checkICloudFolder() }
+                self?.updateToday()
                 self?.refreshLists()
                 self?.openDocuments.forEach { $0.checkDisk() }
                 self?.copiesWait?.cancel()
@@ -161,7 +171,10 @@ final class LibraryModel {
         dayObserver = NotificationCenter.default.addObserver(
             forName: .NSCalendarDayChanged, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.makeDueCopiesWhenInUse() }
+            MainActor.assumeIsolated {
+                self?.updateToday()
+                self?.makeDueCopiesWhenInUse()
+            }
         }
         // After a wake, iCloud needs a moment to bring in copies made
         // elsewhere while this Mac slept.
@@ -311,8 +324,12 @@ final class LibraryModel {
         setLinkedFolders(linkedFolderURLs)
         refreshLists()
         // The saved selection is a path relative to the folder for lists inside it, else a full path.
-        let restored = selectedName.map { $0.hasPrefix("/") ? URL(filePath: $0) : folderURL.appending(path: $0) }
-        selection = allLists.first { $0.path == restored?.path } ?? lists.first
+        if selectedName == Self.scheduledURL.absoluteString {
+            selection = Self.scheduledURL
+        } else {
+            let restored = selectedName.map { $0.hasPrefix("/") ? URL(filePath: $0) : folderURL.appending(path: $0) }
+            selection = allLists.first { $0.path == restored?.path } ?? lists.first
+        }
         makeDueCopies()
     }
 
@@ -355,7 +372,7 @@ final class LibraryModel {
         // elsewhere): its window says so. Saving won't recreate it.
         for url in windowDocuments.keys where !TaskLibrary.fileExists(url) { closeWindowDocument(url) }
 
-        guard let selection else { return }
+        guard let selection, selection != Self.scheduledURL else { return }
         if missing.contains(selection) {
             // Keep it selected so the detail pane can say what happened, but
             // don't save: that would recreate the file where it used to be.
@@ -402,34 +419,39 @@ final class LibraryModel {
     /// one still running.
     private func refreshTitles() {
         let urls = allLists.filter { !missingFiles.contains($0) }
+        let templates = Set(templates)
         titlesTask?.cancel()
         titlesTask = Task {
-            let (current, finished) = await Task.detached { Self.readTitles(of: urls) }.value
+            let (current, finished, dated) = await Task.detached { Self.readTitles(of: urls, templates: templates) }.value
             guard !Task.isCancelled else { return }
             if current != titles { titles = current }
             if finished != finishedLists { finishedLists = finished }
+            if dated != scheduledTasks { scheduledTasks = dated }
         }
     }
 
     // MARK: - Favourites
 
-    /// The pinned lists that are here, in pinned order. Only lists in the
-    /// lists folder (its subfolders and templates too) can be pinned, since
-    /// the pins are shared with other devices.
+    /// The pinned lists that are here, in pinned order. Linked files and
+    /// lists in linked folders can be pinned too (as `~/…` paths); where
+    /// they aren't there, on another device or once missing, they're hidden.
     var favouriteLists: [URL] {
-        favourites.lists(among: lists + templates + subfolders.flatMap(\.lists), in: folderURL)
+        favourites.lists(among: allLists.filter { !missingFiles.contains($0) }, in: folderURL, home: Self.home)
     }
 
-    func canPin(_ url: URL) -> Bool {
-        !isLinked(url) && Favourites.path(of: url, in: folderURL) != nil
+    private static var home: URL { FileManager.default.homeDirectoryForCurrentUser }
+
+    /// How `url` is written in the favourites file.
+    private func favouriteEntry(_ url: URL) -> String {
+        Favourites.entry(for: url, in: folderURL, home: Self.home)
     }
 
     func isFavourite(_ url: URL) -> Bool {
-        Favourites.path(of: url, in: folderURL).map(favourites.contains) ?? false
+        favourites.contains(favouriteEntry(url))
     }
 
     func setFavourite(_ url: URL, _ pinned: Bool) {
-        guard let path = Favourites.path(of: url, in: folderURL) else { return }
+        let path = favouriteEntry(url)
         updateFavourites { pinned ? $0.pin(path) : $0.unpin(path) }
     }
 
@@ -464,18 +486,84 @@ final class LibraryModel {
         }
     }
 
-    nonisolated private static func readTitles(of urls: [URL]) -> ([URL: String], Set<URL>) {
+    /// Each list's title, which lists are finished, and the dated tasks
+    /// (outside templates) for Scheduled.
+    nonisolated private static func readTitles(
+        of urls: [URL], templates: Set<URL>
+    ) -> ([URL: String], Set<URL>, [ScheduledTask]) {
         var titles: [URL: String] = [:]
         var finished: Set<URL> = []
+        var dated: [ScheduledTask] = []
         for url in urls {
             guard let text = try? MarkdownFileStore(fileURL: url).readText() else { continue }
             let outline = MarkdownCodec.decode(text)
+            if !templates.contains(url) { dated += ScheduledTasks.tasks(in: outline, list: url) }
             if !RepeatingChecklists.hasOpenTasks(outline) { finished.insert(url) }
             if let title = outline.title?.trimmingCharacters(in: .whitespaces), !title.isEmpty {
                 titles[url] = title
             }
         }
-        return (titles, finished)
+        return (titles, finished, dated)
+    }
+
+    // MARK: - Scheduled
+
+    private func updateToday() {
+        let now = DueDate.today()
+        if now != today { today = now }
+    }
+
+    func showScheduled() {
+        selection = Self.scheduledURL
+    }
+
+    /// Ticks a task off (or back on) from Scheduled. If its list is open
+    /// here, the change goes through that document; otherwise straight to
+    /// the file, off the main thread.
+    func setDone(_ done: Bool, _ task: ScheduledTask) {
+        change(task, shown: ScheduledTask(
+            list: task.list, index: task.index, title: task.title, state: done ? .done : .open,
+            due: task.due, parents: task.parents)
+        ) { document, id in document.setDone(done, id) } inFile: { try ScheduledTasks.setDone(done, task) }
+    }
+
+    /// Gives a task from Scheduled another day, or none.
+    func setDue(_ due: DueDate?, _ task: ScheduledTask) {
+        change(task, shown: due.map {
+            ScheduledTask(list: task.list, index: task.index, title: task.title, state: task.state, due: $0, parents: task.parents)
+        }) { document, id in document.setDue(due, for: id) } inFile: { try ScheduledTasks.setDue(due, task) }
+    }
+
+    private func change(
+        _ task: ScheduledTask, shown: ScheduledTask?,
+        inDocument: (TaskDocument, UUID) -> Void,
+        inFile: @escaping @Sendable () throws -> Bool
+    ) {
+        // Show it changed straight away; the re-read confirms it.
+        if let i = scheduledTasks.firstIndex(of: task) {
+            if let shown { scheduledTasks[i] = shown } else { scheduledTasks.remove(at: i) }
+        }
+        if let document = openDocuments.first(where: { $0.fileURL == task.list }), document.loadState == .loaded {
+            if let i = ScheduledTasks.locate(task, in: document.outline) {
+                inDocument(document, document.outline.items[i].id)
+                document.saveNow()
+            }
+            refreshTitles()
+            return
+        }
+        Task {
+            let result = await Task.detached { Result { try inFile() } }.value
+            if case .failure(let error) = result {
+                errorMessage = "Couldn't change “\(TaskLibrary.displayName(of: task.list))”: \(error.localizedDescription)"
+            }
+            refreshTitles()
+        }
+    }
+
+    /// Opens the task's list with the task in view, ready to edit.
+    func show(_ task: ScheduledTask) {
+        selection = task.list
+        document?.reveal(task)
     }
 
     // MARK: - Sidebar groups
@@ -539,6 +627,13 @@ final class LibraryModel {
 
     private func openSelection() {
         document?.saveNow()
+        if selection == Self.scheduledURL {
+            document = nil
+            updateToday()
+            refreshTitles()
+            UserDefaults.standard.set(Self.scheduledURL.absoluteString, forKey: Keys.selectedList)
+            return
+        }
         guard let selection, !missingFiles.contains(selection) else {
             document = nil
             return
@@ -676,6 +771,8 @@ final class LibraryModel {
     func unlinkFolder(_ url: URL) {
         let wasInside = selection.map { $0.deletingLastPathComponent().path == url.path } ?? false
         if wasInside { closeDocument() }
+        let entry = favouriteEntry(url)
+        updateFavourites { $0.unpinFolder(entry) }
         setLinkedFolders(linkedFolderURLs.filter { $0 != url })
         refreshLists()
         if wasInside { selection = lists.first }
@@ -706,6 +803,8 @@ final class LibraryModel {
         panel.message = "Where is “\(missing.lastPathComponent)” now?"
         panel.directoryURL = missing.deletingLastPathComponent()
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        let old = favouriteEntry(missing), new = favouriteEntry(url)
+        updateFavourites { $0.rename(old, to: new) }
         setLinkedFiles(linkedFiles.filter { $0 != missing })
         if !link([url]) {
             errorMessage = "“\(url.lastPathComponent)” isn't a Markdown or text file."
@@ -716,6 +815,7 @@ final class LibraryModel {
     func unlink(_ url: URL) {
         let wasSelected = selection == url
         if wasSelected { closeDocument() }
+        setFavourite(url, false)
         setLinkedFiles(linkedFiles.filter { $0 != url })
         refreshLists()
         if wasSelected { selection = lists.first ?? linkedFiles.first }

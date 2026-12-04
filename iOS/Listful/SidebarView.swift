@@ -8,6 +8,10 @@ struct SidebarView: View {
 
     var body: some View {
         List(selection: $library.selection) {
+            NavigationLink(value: LibraryStore.scheduledURL) {
+                Label("Scheduled", systemImage: "calendar")
+            }
+            .badge(ScheduledTasks.dueCount(library.scheduledTasks, today: library.today))
             let favourites = library.favouriteLists
             if !favourites.isEmpty {
                 Section("Favourites") {

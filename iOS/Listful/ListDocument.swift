@@ -124,6 +124,40 @@ final class ListDocument {
         mutate { $0.toggleDone(at: i) }
     }
 
+    func setDone(_ done: Bool, _ id: UUID) {
+        guard let i = outline.index(of: id), (outline.items[i].state == .open) == done else { return }
+        mutate { $0.setDone(done, at: [i]) }
+    }
+
+    // MARK: - Due dates
+
+    /// The task whose date picker is showing, if any.
+    var datePickerID: UUID?
+
+    func setDue(_ due: DueDate?, for id: UUID) {
+        guard let i = outline.index(of: id), !outline.items[i].isHeading, outline.items[i].due != due else { return }
+        mutate { $0.setDue(due, at: i) }
+    }
+
+    /// A task found by Scheduled, to show once the list is loaded.
+    @ObservationIgnored private var pendingReveal: ScheduledTask?
+
+    /// Brings a task from Scheduled into view, expanding what it's under.
+    func reveal(_ task: ScheduledTask) {
+        guard loadState == .loaded else {
+            pendingReveal = task
+            return
+        }
+        guard let i = ScheduledTasks.locate(task, in: outline) else { return }
+        var expanded = outline
+        expanded.expandAncestors(of: i)
+        if expanded != outline { mutate { $0 = expanded } }
+        revealedID = outline.items[i].id
+    }
+
+    /// A row just revealed from Scheduled, to scroll to (one-shot).
+    var revealedID: UUID?
+
     func toggleCollapsed(_ id: UUID) {
         guard let i = outline.index(of: id), outline.canCollapse(i) else { return }
         let collapsed = !outline.items[i].isCollapsed
@@ -256,6 +290,10 @@ final class ListDocument {
         if outline.isEmpty { outline.appendItem() }
         focusedID = nil
         focusRequest = nil
+        if loadState == .loaded, let task = pendingReveal {
+            pendingReveal = nil
+            reveal(task)
+        }
     }
 
     /// Picks up changes made elsewhere. With no unsaved edits the list just

@@ -6,8 +6,13 @@ import Foundation
 /// `Templates/Daily.md`), so they sync through iCloud Drive like the lists
 /// and every device shows the same ones, in the order they were pinned.
 ///
+/// Lists from elsewhere (a Mac's linked files and folders) can be pinned
+/// too: they're written as a path from the home folder (`~/Dropbox/Plan.md`),
+/// or a full path outside it, so another Mac with the same file sees it
+/// pinned and every other device just doesn't show it.
+///
 /// A line naming a list that isn't there (renamed or trashed on another
-/// device, or not synced yet) is kept but not shown.
+/// device, not synced yet, or a file only one Mac has) is kept but not shown.
 public struct Favourites: Equatable, Sendable {
     public static let fileName = ".listful-favourites"
 
@@ -67,12 +72,23 @@ public struct Favourites: Equatable, Sendable {
         return String(path.dropFirst(base.count))
     }
 
+    /// How a list is written in the file: its path relative to `folder`
+    /// if it's in there, else from `home` (`~/Dropbox/Plan.md`), else in full.
+    public static func entry(for url: URL, in folder: URL, home: URL) -> String {
+        if let path = path(of: url, in: folder) { return path }
+        if let path = path(of: url, in: home) { return "~/" + path }
+        var path = url.standardizedFileURL.path
+        if path.hasSuffix("/") && path.count > 1 { path.removeLast() }
+        return path
+    }
+
     /// Picks out the favourites among `lists` (URLs as the sidebar has them,
     /// so they compare equal to its rows), in pinned order.
-    public func lists(among lists: [URL], in folder: URL) -> [URL] {
+    public func lists(among lists: [URL], in folder: URL, home: URL? = nil) -> [URL] {
         var byPath: [String: URL] = [:]
         for url in lists {
-            if let path = Self.path(of: url, in: folder), byPath[path] == nil { byPath[path] = url }
+            let path = home.map { Self.entry(for: url, in: folder, home: $0) } ?? Self.path(of: url, in: folder)
+            if let path, byPath[path] == nil { byPath[path] = url }
         }
         return paths.compactMap { byPath[$0] }
     }

@@ -34,7 +34,9 @@ struct RootView: View {
                 NavigationSplitView {
                     SidebarView(library: library)
                 } detail: {
-                    if let document = library.document {
+                    if library.isShowingScheduled {
+                        NavigationStack { ScheduledScreen(library: library) }
+                    } else if let document = library.document {
                         OutlineScreen(document: document, library: library)
                             .id(ObjectIdentifier(document))
                     } else {

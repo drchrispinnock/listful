@@ -29,6 +29,9 @@ public struct TaskItem: Identifiable, Equatable, Sendable {
     /// under the item and written back after it, so they travel with it.
     /// Blank lines between them are kept as empty strings.
     public var notes: [String]
+    /// The day the task is due, if it has one; written in the task's
+    /// `<!-- listful: due=… -->` comment. Headings have none.
+    public var due: DueDate?
 
     public var isHeading: Bool { headingLevel != nil }
 
@@ -40,7 +43,8 @@ public struct TaskItem: Identifiable, Equatable, Sendable {
         isCollapsed: Bool = false,
         headingLevel: Int? = nil,
         attributes: String? = nil,
-        notes: [String] = []
+        notes: [String] = [],
+        due: DueDate? = nil
     ) {
         self.id = id
         self.title = title
@@ -50,6 +54,7 @@ public struct TaskItem: Identifiable, Equatable, Sendable {
         self.headingLevel = headingLevel
         self.attributes = attributes
         self.notes = notes
+        self.due = due
     }
 }
 
@@ -90,6 +95,7 @@ public struct Outline: Equatable, Sendable {
                 self.items[i].headingLevel = min(max(level, 1), 3)
                 self.items[i].depth = 0
                 self.items[i].state = .open
+                self.items[i].due = nil
                 previousDepth = -1
                 continue
             }
@@ -444,6 +450,7 @@ public struct Outline: Equatable, Sendable {
             items[index].isCollapsed = false
         }
         items[index].headingLevel = min(max(level, 1), 3)
+        items[index].due = nil
         return index
     }
 
@@ -533,6 +540,23 @@ public struct Outline: Equatable, Sendable {
         items[index].state = items[index].state == .open ? .done : .open
     }
 
+    /// Sets or clears a task's due date. Headings don't have one.
+    public mutating func setDue(_ due: DueDate?, at index: Int) {
+        guard !items[index].isHeading else { return }
+        items[index].due = due
+    }
+
+    /// Expands the item's collapsed ancestors and any collapsed headings
+    /// above it, so it's shown.
+    public mutating func expandAncestors(of index: Int) {
+        var i = index
+        while let parent = parentIndex(i) {
+            items[parent].isCollapsed = false
+            i = parent
+        }
+        reveal(index)
+    }
+
     public mutating func setCollapsed(_ collapsed: Bool, at index: Int) {
         items[index].isCollapsed = collapsed
     }
@@ -619,7 +643,7 @@ public struct Outline: Equatable, Sendable {
     /// nested too deeply moves out to fit.
     public mutating func removeBlock(_ range: Range<Int>) {
         items.removeSubrange(range)
-        self = Outline(title: title, items: items, schedule: schedule)
+        self = Outline(title: title, items: items, schedule: schedule, titleAttributes: titleAttributes, preamble: preamble)
     }
 
     /// Inserts `block` (as from `blockItems`, with fresh ids) where a new
@@ -661,7 +685,7 @@ public struct Outline: Equatable, Sendable {
             return item
         }
         items.replaceSubrange(range, with: added)
-        self = Outline(title: title, items: items, schedule: schedule)
+        self = Outline(title: title, items: items, schedule: schedule, titleAttributes: titleAttributes, preamble: preamble)
         if !added.isEmpty { reveal(range.lowerBound) }
         return range.lowerBound..<(range.lowerBound + added.count)
     }

@@ -13,6 +13,14 @@ struct OutlineScreen: View {
 
     var body: some View {
         content
+            .sheet(isPresented: Binding(
+                get: { document.datePickerID != nil },
+                set: { if !$0 { document.datePickerID = nil } })
+            ) {
+                if let id = document.datePickerID, let i = document.outline.index(of: id) {
+                    DueSheet(due: document.outline.items[i].due) { document.setDue($0, for: id) }
+                }
+            }
             .navigationTitle(document.displayTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
@@ -48,7 +56,7 @@ struct OutlineScreen: View {
 
     private var outline: some View {
         let rows = document.visibleItems(showDecrufted: library.showDecrufted)
-        return List {
+        return ScrollViewReader { proxy in List {
             if document.outline.title != nil {
                 TextField("Title", text: Binding(
                     get: { document.outline.title ?? "" },
@@ -86,6 +94,15 @@ struct OutlineScreen: View {
         }
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 0)
+        // A task opened from Scheduled.
+        .onChange(of: document.revealedID, initial: true) { _, id in
+            guard let id else { return }
+            DispatchQueue.main.async {
+                withAnimation { proxy.scrollTo(id, anchor: .center) }
+                document.revealedID = nil
+            }
+        }
+        }
         .safeAreaInset(edge: .bottom) {
             if document.editingID != nil || isTitleFocused { editingBar }
         }
@@ -100,6 +117,9 @@ struct OutlineScreen: View {
                 barButton("Move Up", "arrow.up") { document.moveUp(id); refocus(id) }
                 barButton("Move Down", "arrow.down") { document.moveDown(id); refocus(id) }
                 barButton("Done", "checkmark.circle") { document.toggleDone(id) }
+                if document.outline.index(of: id).map({ !document.outline.items[$0].isHeading }) == true {
+                    barButton("Date", "calendar") { document.datePickerID = id }
+                }
             }
             Spacer()
             barButton("Hide Keyboard", "keyboard.chevron.compact.down") {
@@ -167,6 +187,14 @@ struct RowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             row
+            if let due = item.due, !item.isHeading {
+                // Under the text, like notes.
+                Button { document.datePickerID = item.id } label: {
+                    DueChip(due: due, isDone: item.state != .open)
+                }
+                .buttonStyle(.borderless)
+                .padding(.leading, CGFloat(item.depth) * Self.indentWidth + 14 + 6 + 24 + 6)
+            }
             let notes = MarkdownCodec.paragraphs(of: item.notes)
             if !notes.isEmpty {
                 // Under the text: past the indent, chevron and tick box.
@@ -193,6 +221,14 @@ struct RowView: View {
                 Button("Heading 1") { document.makeHeading(1, for: item.id) }
                 Button("Heading 2") { document.makeHeading(2, for: item.id) }
                 Button("Heading 3") { document.makeHeading(3, for: item.id) }
+            }
+            if !item.isHeading {
+                Button(item.due == nil ? "Set Date…" : "Change Date…", systemImage: "calendar") {
+                    document.datePickerID = item.id
+                }
+                if item.due != nil {
+                    Button("Remove Date", systemImage: "calendar.badge.minus") { document.setDue(nil, for: item.id) }
+                }
             }
             Button("Sort A–Z", systemImage: "arrow.up.arrow.down") { document.sort(item.id) }
             Divider()

@@ -74,6 +74,9 @@ struct ListfulCommands: Commands {
         CommandMenu("Task") {
             Button("Toggle Done") { onSelectionOrFocused({ $0.toggleSelectionDone() }, { $0.toggleDone($1) }) }
                 .keyboardShortcut(.return, modifiers: .command)
+            Button("Set Date…") { onFocused { $0.editDue($1) } }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+            Button("Remove Date") { onFocused { $0.setDue(nil, for: $1) } }
             Divider()
             Button("Collapse") { onFocused { $0.setCollapsed(true, for: $1) } }
                 .keyboardShortcut(.upArrow, modifiers: .command)
@@ -100,6 +103,9 @@ struct ListfulCommands: Commands {
                 .keyboardShortcut("0", modifiers: [.command, .option])
         }
         CommandGroup(before: .sidebar) {
+            Button("Scheduled") { library.showScheduled() }
+                .keyboardShortcut("0", modifiers: [.command, .shift])
+            Divider()
             Button("Decruft Done Tasks") { document?.decruft() }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
                 .disabled(document == nil)

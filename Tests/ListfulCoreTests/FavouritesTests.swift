@@ -85,3 +85,23 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: Favourites.fileURL(in: folder).path))
     }
 }
+
+/// Favourites from outside the lists folder (a Mac's linked files).
+@Suite struct OutsideFavouritesTests {
+    let folder = URL(filePath: "/Users/me/Lists/", directoryHint: .isDirectory)
+    let home = URL(filePath: "/Users/me/", directoryHint: .isDirectory)
+
+    @Test func entriesAreFolderRelativeThenHomeThenFull() {
+        #expect(Favourites.entry(for: URL(filePath: "/Users/me/Lists/Work/A.md"), in: folder, home: home) == "Work/A.md")
+        #expect(Favourites.entry(for: URL(filePath: "/Users/me/Dropbox/Plan.md"), in: folder, home: home) == "~/Dropbox/Plan.md")
+        #expect(Favourites.entry(for: URL(filePath: "/Volumes/X/Plan.md"), in: folder, home: home) == "/Volumes/X/Plan.md")
+    }
+
+    @Test func outsideListsAreShownWhenPresentAndHiddenOtherwise() {
+        let favourites = Favourites(paths: ["~/Dropbox/Plan.md", "A.md", "/Volumes/X/Gone.md", "~/Elsewhere.md"])
+        let lists = [URL(filePath: "/Users/me/Lists/A.md"), URL(filePath: "/Users/me/Dropbox/Plan.md")]
+        #expect(favourites.lists(among: lists, in: folder, home: home) == [lists[1], lists[0]])
+        // Without a home (iOS), only lists in the folder are found.
+        #expect(favourites.lists(among: lists, in: folder) == [lists[0]])
+    }
+}

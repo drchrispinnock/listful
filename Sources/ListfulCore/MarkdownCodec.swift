@@ -4,7 +4,7 @@ import Foundation
 ///
 ///     # Groceries
 ///
-///     - [ ] Open task <!-- listful: collapsed -->
+///     - [ ] Open task <!-- listful: due=2026-12-10 collapsed -->
 ///       - [x] Done child
 ///       - [x] Tidied-away child <!-- listful: decrufted -->
 ///
@@ -19,7 +19,7 @@ import Foundation
 /// with or without a checkbox) are tasks; nesting is two spaces per level.
 /// A trailing `{…}` attribute block on a task or heading (`## Setup
 /// {#setup}`) is kept aside, not shown as part of its text. State the
-/// checkbox can't express (decrufted, collapsed) goes in a trailing HTML
+/// checkbox can't express (a due date, decrufted, collapsed) goes in a trailing HTML
 /// comment, which Markdown renderers hide.
 ///
 /// Everything else (paragraphs, numbered lines, list items that are only an
@@ -34,6 +34,12 @@ public enum MarkdownCodec {
     static let legacyMarkerPrefixes = ["<!-- taskmgr:"]
     static let markerSuffix = "-->"
     static let tabWidth = 4
+    /// A task's due date in its marker: `due=2026-12-10`.
+    static let dueFlag = "due="
+
+    private static func due(in flags: Set<String>) -> DueDate? {
+        flags.lazy.filter { $0.hasPrefix(dueFlag) }.compactMap { DueDate(String($0.dropFirst(dueFlag.count))) }.first
+    }
 
     public static func encode(_ outline: Outline) -> String {
         var lines: [String] = []
@@ -64,6 +70,7 @@ public enum MarkdownCodec {
                 line = String(repeating: indentUnit, count: item.depth)
                 line += item.state == .open ? "- [ ] " : "- [x] "
                 line += [item.title, item.attributes ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
+                if let due = item.due { flags.append("\(dueFlag)\(due)") }
                 if item.state == .decrufted { flags.append("decrufted") }
             }
             if item.isCollapsed && outline.canCollapse(i) { flags.append("collapsed") }
@@ -171,7 +178,7 @@ public enum MarkdownCodec {
             indentStack.append(indent)
             items.append(TaskItem(
                 title: text, state: state, depth: depth, isCollapsed: flags.contains("collapsed"),
-                attributes: attributes))
+                attributes: attributes, due: due(in: flags)))
         }
         return Outline(title: title, items: items, schedule: schedule, titleAttributes: titleAttributes,
                        preamble: preamble)
