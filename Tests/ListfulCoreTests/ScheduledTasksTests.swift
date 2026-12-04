@@ -95,6 +95,59 @@ import Testing
         #expect(tasks[1].isDone)
     }
 
+    @Test func subtasksComeWithTheirDatedTask() {
+        let url = URL(filePath: "/tmp/Work.md")
+        let outline = MarkdownCodec.decode("""
+            - [ ] Trip <!-- listful: due=2026-12-02 -->
+              - [ ] Pack
+                - [x] Socks
+              - [ ] Book train <!-- listful: due=2026-12-06 -->
+                - [ ] Find card
+              - [x] Gone <!-- listful: decrufted -->
+                - [ ] Under gone
+              - [ ] Tickets
+            - [ ] Undated
+              - [ ] Child of undated
+            """)
+        let tasks = ScheduledTasks.tasks(in: outline, list: url)
+        #expect(tasks.map(\.title) == ["Trip", "Pack", "Socks", "Book train", "Find card", "Tickets"])
+        #expect(tasks.map(\.isDated) == [true, false, false, true, false, false])
+        #expect(tasks.map(\.depth) == [0, 1, 2, 0, 1, 1])
+        #expect(tasks.map(\.due.description)
+            == ["2026-12-02", "2026-12-02", "2026-12-02", "2026-12-06", "2026-12-06", "2026-12-02"])
+
+        let groups = ScheduledTasks.groups(tasks, today: today)
+        #expect(groups.map { $0.tasks.map(\.title) } == [["Trip", "Pack", "Socks", "Tickets"], ["Book train", "Find card"]])
+        // Only dated tasks count towards the badge.
+        #expect(ScheduledTasks.dueCount(tasks, today: today) == 1)
+
+        // Subtasks go when their (overdue) dated task is done.
+        var done = tasks
+        done[0].state = .done
+        #expect(ScheduledTasks.groups(done, today: today).map { $0.tasks.map(\.title) } == [["Book train", "Find card"]])
+
+        // A subtask is found again as undated.
+        #expect(ScheduledTasks.locate(tasks[1], in: outline) == 1)
+    }
+
+    @Test func changingADateMovesTheSubtasks() {
+        let url = URL(filePath: "/tmp/Work.md")
+        let tasks = ScheduledTasks.tasks(in: MarkdownCodec.decode("""
+            - [ ] Trip <!-- listful: due=2026-12-02 -->
+              - [ ] Pack
+                - [ ] Socks
+            - [ ] Rent <!-- listful: due=2026-12-02 -->
+            """), list: url)
+        let moved = ScheduledTasks.changingDue(tasks, of: tasks[0], to: today)
+        #expect(moved.map(\.due) == [today, today, today, DueDate("2026-12-02")!])
+        let dated = ScheduledTasks.changingDue(tasks, of: tasks[1], to: today)
+        #expect(dated.map(\.isDated) == [true, true, false, true])
+        #expect(dated.map(\.depth) == [0, 0, 1, 0])
+        #expect(dated.map(\.due) == [DueDate("2026-12-02")!, today, today, DueDate("2026-12-02")!])
+        #expect(ScheduledTasks.changingDue(tasks, of: tasks[0], to: nil).map(\.title) == ["Rent"])
+        #expect(ScheduledTasks.changingDue(tasks, of: tasks[1], to: nil) == tasks)
+    }
+
     @Test func groupsByDayWithOverdueFirst() {
         let url = URL(filePath: "/tmp/L.md")
         func task(_ i: Int, _ due: String, done: Bool = false) -> ScheduledTask {

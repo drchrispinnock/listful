@@ -4,6 +4,48 @@ Each release's section is used as its release notes: on the GitHub release
 page and in the app's update window. `scripts/release` refuses to build a
 version that has no section here.
 
+## 0.8.7 — 2026-12-04
+
+- **Dates on tasks.** Give a task a day it's due.
+  - On the Mac, choose Task › Set Date… (⇧⌘T) for a popover with Today,
+    Tomorrow, Next Week, a calendar and Remove Date. The date shows at the
+    end of the task: "Today" in blue, overdue in red, otherwise
+    "Tomorrow", the weekday or a date such as "Fri 11 Dec". Click it to
+    change it. Task › Remove Date takes it off.
+  - On iPhone and iPad, long-press a task and choose Set Date…, or tap the
+    calendar button in the bar above the keyboard. The date shows under
+    the task.
+  - The date is kept in the task's line in the file, in the same hidden
+    comment as its other settings, so it syncs like everything else.
+    Headings can't have one, and pressing Return in a dated task doesn't
+    copy the date to the new task.
+- **Scheduled.** A new entry at the top of the sidebar gathers every
+  dated task from all your lists, under Overdue (in red), Today,
+  Tomorrow and then each day after. On the Mac it's also View › Scheduled
+  (⇧⌘0).
+  - Each task shows which list it's in, and the tasks it's under.
+  - A dated task's subtasks are listed under it, indented. They don't
+    need dates of their own, and they leave Scheduled along with it. A
+    subtask with its own date shows under that day instead.
+  - Tick a task off right there. It stays, ticked, until the end of its
+    day; done tasks that were overdue drop off.
+  - Click a task to open its list at that task. Right-click for Today,
+    Tomorrow, Next Week or Remove Date (on iPhone, swipe or long-press).
+  - The sidebar entry has a badge counting the open tasks due today or
+    earlier.
+  - Repeating checklist templates aren't included; the copies made from
+    them are.
+- **Files from outside the lists folder can be favourites.** On the Mac,
+  right-click a file you've added to the sidebar, or a list in a folder
+  you've added, and choose Add to Favourites. Another Mac that has the
+  same file shows it as a favourite too; where the file isn't there
+  (including on your iPhone) it's just not shown. Removing the file from
+  the sidebar removes it from Favourites; Locate… keeps it there.
+- **Fixed: deleting, cutting or moving selected tasks could lose text at
+  the top of a list.** Text before a list's first task, and settings
+  written after its title, were dropped when you deleted, cut or pasted
+  a selection of tasks. They're now kept.
+
 ## 0.8.6 — 2026-12-01
 
 - **Favourites.** Pin the lists you use most to a Favourites section at

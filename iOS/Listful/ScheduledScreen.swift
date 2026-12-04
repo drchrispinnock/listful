@@ -20,7 +20,7 @@ struct ScheduledScreen: View {
                     ForEach(groups) { group in
                         Section {
                             ForEach(group.tasks) { task in
-                                row(task, showsDate: group.kind == .overdue)
+                                row(task, showsDate: group.kind == .overdue && task.depth == 0)
                             }
                         } header: {
                             Text(group.title(today: library.today))
@@ -35,7 +35,7 @@ struct ScheduledScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { library.refresh() }
         .sheet(item: $picking) { task in
-            DueSheet(due: task.due) { library.setDue($0, task) }
+            DueSheet(due: task.isDated ? task.due : nil) { library.setDue($0, task) }
         }
     }
 
@@ -54,10 +54,12 @@ struct ScheduledScreen: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(task.title.isEmpty ? "Untitled" : task.title)
                         .foregroundStyle(task.isDone ? .secondary : .primary)
-                    Text(([library.displayName(of: task.list)] + task.parents).joined(separator: " › "))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    if task.depth == 0 {
+                        Text(([library.displayName(of: task.list)] + task.parents).joined(separator: " › "))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -70,6 +72,7 @@ struct ScheduledScreen: View {
                     .foregroundStyle(.red)
             }
         }
+        .padding(.leading, CGFloat(task.depth) * 24)
         .swipeActions(edge: .leading) {
             Button(task.isDone ? "Open" : "Done", systemImage: "checkmark") { library.setDone(!task.isDone, task) }
                 .tint(.green)
@@ -80,8 +83,10 @@ struct ScheduledScreen: View {
         }
         .contextMenu {
             Button("Show in List", systemImage: "list.bullet") { library.show(task) }
-            Button("Change Date…", systemImage: "calendar") { picking = task }
-            Button("Remove Date", systemImage: "calendar.badge.minus", role: .destructive) { library.setDue(nil, task) }
+            Button(task.isDated ? "Change Date…" : "Set Date…", systemImage: "calendar") { picking = task }
+            if task.isDated {
+                Button("Remove Date", systemImage: "calendar.badge.minus", role: .destructive) { library.setDue(nil, task) }
+            }
         }
     }
 }

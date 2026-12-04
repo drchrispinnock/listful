@@ -521,28 +521,25 @@ final class LibraryModel {
     /// here, the change goes through that document; otherwise straight to
     /// the file, off the main thread.
     func setDone(_ done: Bool, _ task: ScheduledTask) {
-        change(task, shown: ScheduledTask(
-            list: task.list, index: task.index, title: task.title, state: done ? .done : .open,
-            due: task.due, parents: task.parents)
-        ) { document, id in document.setDone(done, id) } inFile: { try ScheduledTasks.setDone(done, task) }
+        change(task, shown: { tasks in
+            var tasks = tasks
+            if let i = tasks.firstIndex(of: task) { tasks[i].state = done ? .done : .open }
+            return tasks
+        }) { document, id in document.setDone(done, id) } inFile: { try ScheduledTasks.setDone(done, task) }
     }
 
     /// Gives a task from Scheduled another day, or none.
     func setDue(_ due: DueDate?, _ task: ScheduledTask) {
-        change(task, shown: due.map {
-            ScheduledTask(list: task.list, index: task.index, title: task.title, state: task.state, due: $0, parents: task.parents)
-        }) { document, id in document.setDue(due, for: id) } inFile: { try ScheduledTasks.setDue(due, task) }
+        change(task, shown: { ScheduledTasks.changingDue($0, of: task, to: due) }) { document, id in document.setDue(due, for: id) } inFile: { try ScheduledTasks.setDue(due, task) }
     }
 
     private func change(
-        _ task: ScheduledTask, shown: ScheduledTask?,
+        _ task: ScheduledTask, shown: ([ScheduledTask]) -> [ScheduledTask],
         inDocument: (TaskDocument, UUID) -> Void,
         inFile: @escaping @Sendable () throws -> Bool
     ) {
         // Show it changed straight away; the re-read confirms it.
-        if let i = scheduledTasks.firstIndex(of: task) {
-            if let shown { scheduledTasks[i] = shown } else { scheduledTasks.remove(at: i) }
-        }
+        scheduledTasks = shown(scheduledTasks)
         if let document = openDocuments.first(where: { $0.fileURL == task.list }), document.loadState == .loaded {
             if let i = ScheduledTasks.locate(task, in: document.outline) {
                 inDocument(document, document.outline.items[i].id)

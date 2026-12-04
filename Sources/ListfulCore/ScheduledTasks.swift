@@ -9,28 +9,44 @@ public struct ScheduledTask: Identifiable, Hashable, Sendable {
     /// finding it again (see `ScheduledTasks.locate`).
     public let index: Int
     public let title: String
-    public let state: TaskState
-    public let due: DueDate
+    public var state: TaskState
+    /// The day it's shown under: its own date, or for a subtask of a
+    /// dated task (`isDated` false), that task's.
+    public var due: DueDate
     /// The titles of the tasks it's under, outermost first, for context.
     public let parents: [String]
+    /// Whether the date is the task's own. Subtasks of a dated task are
+    /// shown under it, but aren't dated themselves.
+    public var isDated: Bool
+    /// How far below the dated task it's under it is (0 for that task).
+    public var depth: Int
+    /// The index of the dated task it's shown under (its own, if dated).
+    public var datedIndex: Int
 
     public var id: String { "\(list.path)#\(index)" }
     public var isDone: Bool { state != .open }
 
-    public init(list: URL, index: Int, title: String, state: TaskState, due: DueDate, parents: [String] = []) {
+    public init(
+        list: URL, index: Int, title: String, state: TaskState, due: DueDate, parents: [String] = [],
+        isDated: Bool = true, depth: Int = 0, datedIndex: Int? = nil
+    ) {
         self.list = list
         self.index = index
         self.title = title
         self.state = state
         self.due = due
         self.parents = parents
+        self.isDated = isDated
+        self.depth = depth
+        self.datedIndex = datedIndex ?? index
     }
 }
 
 /// The Scheduled smart list: every task with a due date across the lists,
 /// grouped by day. Open tasks show whenever they're due; done ones only
 /// from today on, so a task ticked off today stays (ticked) until tomorrow,
-/// and overdue ones that are done drop away.
+/// and overdue ones that are done drop away. A dated task's subtasks come
+/// with it, straight after it, whatever their state.
 public enum ScheduledTasks {
     /// A run of tasks under one heading: those overdue, or those due on one day.
     public struct Group: Identifiable, Hashable, Sendable {
@@ -50,21 +66,30 @@ public enum ScheduledTasks {
         }
     }
 
-    /// The dated tasks in one list, in order. Decrufted ones aren't
-    /// included; nor are tasks under a decrufted one.
+    /// The dated tasks in one list, in order, each followed by its
+    /// subtasks (undated; a subtask with its own date starts its own run).
+    /// Decrufted ones aren't included; nor are tasks under a decrufted one.
     public static func tasks(in outline: Outline, list: URL) -> [ScheduledTask] {
         var result: [ScheduledTask] = []
         var ancestors: [TaskItem] = []
+        var dated: [(index: Int, depth: Int, due: DueDate)] = []  // the dated tasks we're under, innermost last
         for (i, item) in outline.items.enumerated() {
-            if item.isHeading { ancestors = []; continue }
+            if item.isHeading { ancestors = []; dated = []; continue }
             ancestors = Array(ancestors.prefix(item.depth))
+            while let last = dated.last, last.depth >= item.depth { dated.removeLast() }
             defer { ancestors.append(item) }
-            guard let due = item.due, item.state != .decrufted,
-                  !ancestors.contains(where: { $0.state == .decrufted })
+            guard item.state != .decrufted, !ancestors.contains(where: { $0.state == .decrufted })
             else { continue }
-            result.append(ScheduledTask(
-                list: list, index: i, title: item.title, state: item.state, due: due,
-                parents: ancestors.map(\.title)))
+            if let due = item.due {
+                dated.append((i, item.depth, due))
+                result.append(ScheduledTask(
+                    list: list, index: i, title: item.title, state: item.state, due: due,
+                    parents: ancestors.map(\.title)))
+            } else if let under = dated.last {
+                result.append(ScheduledTask(
+                    list: list, index: i, title: item.title, state: item.state, due: under.due,
+                    parents: ancestors.map(\.title), isDated: false, depth: item.depth - under.depth, datedIndex: under.index))
+            }
         }
         return result
     }
@@ -73,7 +98,9 @@ public enum ScheduledTasks {
     /// then today and each day after. Within a day, tasks keep the order
     /// they were given in (list by list).
     public static func groups(_ tasks: [ScheduledTask], today: DueDate) -> [Group] {
-        let shown = tasks.filter { !$0.isDone || $0.due >= today }
+        // Subtasks show when the dated task they're under does.
+        let hidden = Set(tasks.filter { $0.depth == 0 && $0.isDone && $0.due < today }.map(\.id))
+        let shown = tasks.filter { !hidden.contains("\($0.list.path)#\($0.datedIndex)") }
         let overdue = shown.filter { $0.due < today }.enumerated()
             .sorted { ($0.element.due, $0.offset) < ($1.element.due, $1.offset) }.map(\.element)
         var groups: [Group] = overdue.isEmpty ? [] : [Group(kind: .overdue, tasks: overdue)]
@@ -84,9 +111,34 @@ public enum ScheduledTasks {
         return groups
     }
 
-    /// How many open tasks are due today or overdue, for a badge.
+    /// How many open dated tasks are due today or overdue, for a badge.
     public static func dueCount(_ tasks: [ScheduledTask], today: DueDate) -> Int {
-        tasks.filter { !$0.isDone && $0.due <= today }.count
+        tasks.filter { $0.depth == 0 && !$0.isDone && $0.due <= today }.count
+    }
+
+    /// The tasks with `task` given another date (or none), as they'll be
+    /// once re-read: its subtasks move with it, and taking a dated task's
+    /// date away takes them away too. For showing a change straight away.
+    public static func changingDue(
+        _ tasks: [ScheduledTask], of task: ScheduledTask, to due: DueDate?
+    ) -> [ScheduledTask] {
+        guard let i = tasks.firstIndex(of: task) else { return tasks }
+        var end = i + 1
+        while end < tasks.count, tasks[end].list == task.list, tasks[end].depth > task.depth {
+            end += 1
+        }
+        var result = tasks
+        guard let due else {
+            if task.isDated { result.removeSubrange(i..<end) }
+            return result
+        }
+        for j in i..<end {
+            result[j].due = due
+            result[j].depth -= task.depth
+            result[j].datedIndex = task.index
+        }
+        result[i].isDated = true
+        return result
     }
 
     /// Finds the task in `outline` (re-read since it was found): at its old
@@ -94,7 +146,7 @@ public enum ScheduledTasks {
     public static func locate(_ task: ScheduledTask, in outline: Outline) -> Int? {
         func matches(_ i: Int) -> Bool {
             let item = outline.items[i]
-            return !item.isHeading && item.title == task.title && item.due == task.due
+            return !item.isHeading && item.title == task.title && item.due == (task.isDated ? task.due : nil)
         }
         if outline.items.indices.contains(task.index), matches(task.index) { return task.index }
         return outline.items.indices.filter(matches).min { abs($0 - task.index) < abs($1 - task.index) }

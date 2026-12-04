@@ -26,7 +26,7 @@ struct ScheduledView: View {
                                 .padding(.top, group == groups.first ? 0 : 14)
                                 .padding(.bottom, 2)
                             ForEach(group.tasks) { task in
-                                ScheduledRow(library: library, task: task, showsDate: group.kind == .overdue)
+                                ScheduledRow(library: library, task: task, showsDate: group.kind == .overdue && task.depth == 0)
                             }
                         }
                     }
@@ -66,10 +66,12 @@ struct ScheduledRow: View {
                     Text(Links.attributed(task.title.isEmpty ? "Untitled" : task.title))
                         .strikethrough(task.isDone && showStrikethrough)
                         .foregroundStyle(task.isDone ? .secondary : .primary)
-                    Text(([library.displayName(of: task.list)] + task.parents).joined(separator: " › "))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    if task.depth == 0 {
+                        Text(([library.displayName(of: task.list)] + task.parents).joined(separator: " › "))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -84,14 +86,17 @@ struct ScheduledRow: View {
             }
         }
         .padding(.vertical, 3)
+        .padding(.leading, CGFloat(task.depth) * 22)
         .contextMenu {
             Button("Show in List") { library.show(task) }
             Divider()
             Button("Today") { library.setDue(library.today, task) }
             Button("Tomorrow") { library.setDue(library.today.adding(days: 1), task) }
             Button("Next Week") { library.setDue(library.today.adding(days: 7), task) }
-            Divider()
-            Button("Remove Date") { library.setDue(nil, task) }
+            if task.isDated {
+                Divider()
+                Button("Remove Date") { library.setDue(nil, task) }
+            }
         }
     }
 }
